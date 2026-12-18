@@ -156,7 +156,15 @@ export function CntCommandBar({
         subtitle: `${sec.assetClass} · ${sec.sector} · ${formatCurrency(price, sec.currency)}${
           sec.fundamentals.dy12m ? ` · DY ${sec.fundamentals.dy12m.toFixed(1)}%` : ''
         }`,
-        icon: <CntAssetLogo code={sec.brandCode} bg={sec.brandBg} fg={sec.brandFg} size="sm" />,
+        icon: (
+          <CntAssetLogo
+            ticker={sec.ticker}
+            code={sec.brandCode}
+            bg={sec.brandBg}
+            fg={sec.brandFg}
+            size="sm"
+          />
+        ),
         onSelect: () => {
           onOpenSecurity(sec.ticker);
           onClose();
@@ -829,7 +837,7 @@ export function CntQuickComposer({
             <button
               type="button"
               onClick={onClose}
-              className="min-h-[44px] px-4 rounded-[10px] text-sm font-medium text-[var(--cnt-text-secondary)] hover:text-[var(--cnt-text-primary)] hover:bg-[var(--cnt-elevated)] cursor-pointer"
+              className="cnt-pressable min-h-[44px] px-4 rounded-[10px] text-sm font-medium text-[var(--cnt-text-secondary)] hover:text-[var(--cnt-text-primary)] hover:bg-[var(--cnt-elevated)] cursor-pointer"
             >
               Cancelar
             </button>
@@ -837,7 +845,7 @@ export function CntQuickComposer({
               type="submit"
               form="cnt-quick-composer-form"
               disabled={!canSubmit}
-              className="min-h-[44px] px-5 rounded-[10px] text-sm font-semibold bg-[var(--cnt-primary)] text-white hover:opacity-95 disabled:opacity-40 transition-opacity cursor-pointer"
+              className="cnt-pressable min-h-[44px] px-5 rounded-[10px] text-sm font-semibold bg-[#7C3AED] hover:bg-[#6D28D9] text-white disabled:opacity-40 cursor-pointer"
             >
               Registrar
             </button>
@@ -1141,6 +1149,37 @@ export function CntQuickComposer({
               </p>
             </div>
 
+            {!isExternalFlow && (
+              <div className="rounded-[12px] bg-[var(--cnt-elevated)]/60 border border-[var(--cnt-border-subtle)] px-3.5 py-2.5 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <CntAssetLogo
+                    ticker={selectedSecurity.ticker}
+                    code={selectedSecurity.brandCode}
+                    bg={selectedSecurity.brandBg}
+                    fg={selectedSecurity.brandFg}
+                    size="sm"
+                  />
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-[var(--cnt-text-primary)] truncate">
+                      {selectedSecurity.ticker} · {selectedSecurity.name}
+                    </div>
+                    <div className="text-[11px] text-[var(--cnt-text-secondary)] truncate">
+                      {selectedSecurity.assetClass} · {selectedSecurity.sector}
+                    </div>
+                  </div>
+                </div>
+                <div className="text-right shrink-0">
+                  <div className="text-[10px] text-[var(--cnt-text-secondary)]">Cotação ref.</div>
+                  <div className="text-xs font-semibold tnum text-[var(--cnt-text-primary)]">
+                    {formatCurrency(
+                      getEffectivePrice(selectedSecurity, liveQuotes).price,
+                      selectedSecurity.currency,
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               {!isExternalFlow && (
                 <div>
@@ -1154,7 +1193,7 @@ export function CntQuickComposer({
                     id="composer-asset"
                     value={ticker}
                     onChange={(e) => setTicker(e.target.value)}
-                    className="w-full min-h-[46px] px-3 rounded-[10px] bg-[var(--cnt-elevated)] border border-[var(--cnt-border-subtle)] focus:border-[var(--cnt-primary)] text-sm text-[var(--cnt-text-primary)] outline-none"
+                    className="cnt-field-well w-full min-h-[44px] px-3 rounded-[11px] text-sm text-[var(--cnt-text-primary)] outline-none"
                   >
                     {MARKET_UNIVERSE.map((s) => (
                       <option key={s.ticker} value={s.ticker}>
@@ -1177,64 +1216,108 @@ export function CntQuickComposer({
                   type="date"
                   value={date}
                   onChange={(e) => setDate(e.target.value)}
-                  className="w-full min-h-[46px] px-3 rounded-[10px] bg-[var(--cnt-elevated)] border border-[var(--cnt-border-subtle)] focus:border-[var(--cnt-primary)] text-sm text-[var(--cnt-text-primary)] tnum outline-none"
+                  className="cnt-field-well w-full min-h-[44px] px-3 rounded-[11px] text-sm text-[var(--cnt-text-primary)] tnum outline-none"
                 />
               </div>
             </div>
 
             {isExternalFlow || isCost ? (
-              <div>
+              <div className="space-y-2">
                 <label
                   htmlFor="composer-total"
-                  className="block text-xs font-medium text-[var(--cnt-text-secondary)] mb-1.5"
+                  className="block text-xs font-medium text-[var(--cnt-text-secondary)]"
                 >
-                  Valor em BRL (R$)
+                  Valor em BRL
                 </label>
-                <input
-                  id="composer-total"
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={totalOverride}
-                  onChange={(e) => setTotalOverride(e.target.value)}
-                  className="w-full min-h-[46px] px-3.5 rounded-[10px] bg-[var(--cnt-elevated)] border border-[var(--cnt-border-subtle)] focus:border-[var(--cnt-primary)] text-base font-semibold tnum text-[var(--cnt-text-primary)] outline-none"
-                />
-              </div>
-            ) : (
-              <div className="grid grid-cols-2 gap-3.5">
-                <div>
-                  <label
-                    htmlFor="composer-qty"
-                    className="block text-xs font-medium text-[var(--cnt-text-secondary)] mb-1.5"
-                  >
-                    Quantidade
-                  </label>
+                <div className="cnt-field-well rounded-[11px] flex items-center min-h-[46px] px-3.5 gap-2">
+                  <span className="text-xs font-semibold text-[var(--cnt-text-secondary)] select-none">
+                    R$
+                  </span>
                   <input
-                    id="composer-qty"
+                    id="composer-total"
                     type="number"
                     step="0.01"
                     min="0"
-                    value={quantity}
-                    onChange={(e) => setQuantity(e.target.value)}
-                    className="w-full min-h-[46px] px-3 rounded-[10px] bg-[var(--cnt-elevated)] border border-[var(--cnt-border-subtle)] focus:border-[var(--cnt-primary)] text-sm tnum text-[var(--cnt-text-primary)] outline-none"
+                    value={totalOverride}
+                    onChange={(e) => setTotalOverride(e.target.value)}
+                    className="w-full bg-transparent text-base font-semibold tnum text-[var(--cnt-text-primary)] outline-none"
                   />
                 </div>
-                <div>
-                  <label
-                    htmlFor="composer-price"
-                    className="block text-xs font-medium text-[var(--cnt-text-secondary)] mb-1.5"
-                  >
-                    {isIncome ? 'Valor por cota/ação' : 'Preço unitário'} ({selectedSecurity.currency})
-                  </label>
-                  <input
-                    id="composer-price"
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    value={unitPrice}
-                    onChange={(e) => setUnitPrice(e.target.value)}
-                    className="w-full min-h-[46px] px-3 rounded-[10px] bg-[var(--cnt-elevated)] border border-[var(--cnt-border-subtle)] focus:border-[var(--cnt-primary)] text-sm tnum text-[var(--cnt-text-primary)] outline-none"
-                  />
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {[500, 1000, 2500, 5000].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setTotalOverride(String(preset))}
+                      className="cnt-pressable px-2.5 py-1 rounded-[8px] border border-[var(--cnt-border-subtle)] bg-[var(--cnt-elevated)]/50 hover:border-[var(--cnt-primary)]/50 text-[11px] font-medium tnum text-[var(--cnt-text-secondary)] hover:text-[var(--cnt-text-primary)] cursor-pointer"
+                    >
+                      R$ {preset.toLocaleString('pt-BR')}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                <div className="grid grid-cols-2 gap-3.5">
+                  <div>
+                    <label
+                      htmlFor="composer-qty"
+                      className="block text-xs font-medium text-[var(--cnt-text-secondary)] mb-1.5"
+                    >
+                      Quantidade
+                    </label>
+                    <div className="cnt-field-well rounded-[11px] flex items-center min-h-[44px] px-3 gap-2">
+                      <input
+                        id="composer-qty"
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={quantity}
+                        onChange={(e) => setQuantity(e.target.value)}
+                        className="w-full bg-transparent text-sm font-semibold tnum text-[var(--cnt-text-primary)] outline-none"
+                      />
+                      <span className="text-[11px] text-[var(--cnt-text-secondary)] shrink-0">
+                        un
+                      </span>
+                    </div>
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="composer-price"
+                      className="block text-xs font-medium text-[var(--cnt-text-secondary)] mb-1.5"
+                    >
+                      {isIncome ? 'Valor por cota/ação' : 'Preço unitário'}
+                    </label>
+                    <div className="cnt-field-well rounded-[11px] flex items-center min-h-[44px] px-3 gap-2">
+                      <span className="text-xs font-semibold text-[var(--cnt-text-secondary)] select-none">
+                        {selectedSecurity.currency === 'USD' ? 'US$' : 'R$'}
+                      </span>
+                      <input
+                        id="composer-price"
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={unitPrice}
+                        onChange={(e) => setUnitPrice(e.target.value)}
+                        className="w-full bg-transparent text-sm font-semibold tnum text-[var(--cnt-text-primary)] outline-none"
+                      />
+                    </div>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] text-[var(--cnt-text-secondary)] mr-1">
+                    Atalho qtd:
+                  </span>
+                  {[10, 25, 50, 100].map((qPreset) => (
+                    <button
+                      key={qPreset}
+                      type="button"
+                      onClick={() => setQuantity(String(qPreset))}
+                      className="cnt-pressable px-2.5 py-1 rounded-[8px] border border-[var(--cnt-border-subtle)] bg-[var(--cnt-elevated)]/50 hover:border-[var(--cnt-primary)]/50 text-[11px] font-medium tnum text-[var(--cnt-text-secondary)] hover:text-[var(--cnt-text-primary)] cursor-pointer"
+                    >
+                      {qPreset} un
+                    </button>
+                  ))}
                 </div>
               </div>
             )}
@@ -1256,17 +1339,22 @@ export function CntQuickComposer({
               htmlFor="composer-fees"
               className="block text-xs font-medium text-[var(--cnt-text-secondary)] mb-1.5"
             >
-              Taxas / IR retido na fonte (R$, opcional)
+              Taxas / IR retido na fonte (opcional)
             </label>
-            <input
-              id="composer-fees"
-              type="number"
-              step="0.01"
-              min="0"
-              value={fees}
-              onChange={(e) => setFees(e.target.value)}
-              className="w-full min-h-[44px] px-3 rounded-[10px] bg-[var(--cnt-elevated)] border border-[var(--cnt-border-subtle)] focus:border-[var(--cnt-primary)] text-sm tnum text-[var(--cnt-text-primary)] outline-none"
-            />
+            <div className="cnt-field-well rounded-[11px] flex items-center min-h-[44px] px-3 gap-2">
+              <span className="text-xs font-semibold text-[var(--cnt-text-secondary)] select-none">
+                R$
+              </span>
+              <input
+                id="composer-fees"
+                type="number"
+                step="0.01"
+                min="0"
+                value={fees}
+                onChange={(e) => setFees(e.target.value)}
+                className="w-full bg-transparent text-sm tnum text-[var(--cnt-text-primary)] outline-none"
+              />
+            </div>
           </div>
         )}
 
@@ -1287,7 +1375,7 @@ export function CntQuickComposer({
                 ? 'Ex.: Aporte mensal VGBL tabela regressiva'
                 : 'Ex.: Aporte seguindo margem de segurança de Bazin'
             }
-            className="w-full min-h-[44px] px-3 rounded-[10px] bg-[var(--cnt-elevated)] border border-[var(--cnt-border-subtle)] focus:border-[var(--cnt-primary)] text-sm text-[var(--cnt-text-primary)] placeholder:text-[var(--cnt-text-secondary)] outline-none"
+            className="cnt-field-well w-full min-h-[44px] px-3 rounded-[11px] text-sm text-[var(--cnt-text-primary)] placeholder:text-[var(--cnt-text-secondary)] outline-none"
           />
         </div>
       </form>

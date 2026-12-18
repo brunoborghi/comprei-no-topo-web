@@ -97,6 +97,16 @@ if [[ -d ./openspec/antigravity/assets/charts ]]; then
   cp -R ./openspec/antigravity/assets/charts/. ./assets/charts/
 fi
 
+# Copiar favicon oficial da marca para assets/branding/ e web/favicon.svg
+if [[ -d ./openspec/antigravity/assets/branding ]]; then
+  echo "[OpenSpec Sync] Atualizando ./assets/branding/ (Favicon oficial)..."
+  mkdir -p ./assets/branding
+  cp -R ./openspec/antigravity/assets/branding/. ./assets/branding/
+  if [[ -d ./web && -f ./openspec/antigravity/assets/branding/favicon.svg ]]; then
+    cp ./openspec/antigravity/assets/branding/favicon.svg ./web/favicon.svg
+  fi
+fi
+
 chmod +x ./openspec/scripts/sync-openspec-to-flutter.sh 2>/dev/null || true
 
 echo ""

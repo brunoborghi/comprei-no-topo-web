@@ -264,6 +264,7 @@ export function ComparatorView({
               className="rounded-[12px] bg-[var(--cnt-elevated)]/70 border border-[var(--cnt-border-subtle)] px-3 py-2 flex items-center gap-2.5"
             >
               <CntAssetLogo
+                ticker={entry.ticker}
                 code={entry.sec.brandCode}
                 bg={entry.sec.brandBg}
                 fg={entry.sec.brandFg}

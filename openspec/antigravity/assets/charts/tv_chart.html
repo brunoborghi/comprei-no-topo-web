@@ -13,6 +13,30 @@
       background: #12151C;
       font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
       -webkit-tap-highlight-color: transparent;
+      position: relative;
+    }
+    #candle-timer {
+      position: absolute;
+      top: 10px;
+      right: 68px;
+      z-index: 12;
+      display: none;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 9px;
+      border-radius: 8px;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+      pointer-events: none;
+      font-variant-numeric: tabular-nums;
+      backdrop-filter: blur(6px);
+    }
+    #candle-timer .dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 999px;
+      background: #9D7BFF;
     }
   </style>
   <!-- Local bundled TradingView Lightweight Charts v5.4.0 (Apache-2.0) — zero CDN dependency -->
@@ -20,11 +44,48 @@
 </head>
 <body>
   <div id="chart"></div>
+  <div id="candle-timer"><span class="dot"></span><span id="candle-timer-text"></span></div>
   <script>
     (function () {
       let chart = null;
       let resizeObserver = null;
+      let candleCountdownTimer = null;
       let lastBarsByTime = new Map();
+      let lastRsiByTime = new Map();
+
+      function formatCandleRemaining(sec) {
+        const s = Math.max(0, Math.floor(sec));
+        const h = Math.floor(s / 3600);
+        const m = Math.floor((s % 3600) / 60);
+        const r = s % 60;
+        const pad = (n) => String(n).padStart(2, '0');
+        return h > 0 ? `${pad(h)}:${pad(m)}:${pad(r)}` : `${pad(m)}:${pad(r)}`;
+      }
+
+      function updateCandleCountdown(intervalSeconds, intervalLabel, isDark, show) {
+        const el = document.getElementById('candle-timer');
+        const txt = document.getElementById('candle-timer-text');
+        if (candleCountdownTimer) {
+          clearInterval(candleCountdownTimer);
+          candleCountdownTimer = null;
+        }
+        if (!el || !txt || !show || !intervalSeconds || intervalSeconds <= 0) {
+          if (el) el.style.display = 'none';
+          return;
+        }
+        el.style.display = 'inline-flex';
+        el.style.background = isDark ? 'rgba(27, 21, 46, 0.88)' : 'rgba(255, 255, 255, 0.92)';
+        el.style.border = isDark ? '1px solid rgba(157, 123, 255, 0.32)' : '1px solid rgba(99, 53, 201, 0.24)';
+        el.style.color = isDark ? '#E9D5FF' : '#5933A6';
+
+        const tick = () => {
+          const nowSec = Math.floor(Date.now() / 1000);
+          const remaining = intervalSeconds - (nowSec % intervalSeconds);
+          txt.textContent = `Vela ${intervalLabel || ''} · ${formatCandleRemaining(remaining)}`;
+        };
+        tick();
+        candleCountdownTimer = setInterval(tick, 1000);
+      }
 
       function postToFlutter(type, data) {
         const msg = JSON.stringify({ type, data });
@@ -147,6 +208,8 @@
         const indicators = payload.indicators || { volume: true, ema9: true, ema21: true, rsi: true };
         const drawings = Array.isArray(payload.drawings) ? payload.drawings : [];
         const isIntraday = Boolean(payload.isIntraday);
+        const intervalSeconds = Number(payload.intervalSeconds) || (isIntraday ? 300 : 86400);
+        const intervalLabel = payload.intervalLabel || (isIntraday ? '5m' : '1D');
 
         if (resizeObserver) {
           resizeObserver.disconnect();
@@ -167,9 +230,14 @@
         document.body.style.background = bg;
         host.style.background = bg;
 
-        if (bars.length === 0) return;
+        if (bars.length === 0) {
+          updateCandleCountdown(0, '', isDark, false);
+          return;
+        }
 
         lastBarsByTime = new Map(bars.map((b) => [b.time, b]));
+        lastRsiByTime = new Map(computeRsi(bars, 14).map((p) => [p.time, p.value]));
+        updateCandleCountdown(intervalSeconds, intervalLabel, isDark, chartStyle === 'candlestick');
 
         chart = LWC.createChart(host, {
           width: host.clientWidth || window.innerWidth || 360,
@@ -283,16 +351,17 @@
 
         // 4. User Drawings (Horizontal Support/Resistance + Trendlines)
         for (const d of drawings) {
-          if (d.kind === 'horizontal') {
+          const kind = d.kind || d.type;
+          if (kind === 'horizontal') {
             mainSeries.createPriceLine({
               price: d.price,
               color: d.color || '#F59E0B',
               lineWidth: 2,
               lineStyle: LWC.LineStyle.Dashed,
               axisLabelVisible: true,
-              title: d.label || '',
+              title: d.label || d.title || '',
             });
-          } else if (d.kind === 'trendline' && d.p1 && d.p2 && d.p1.time !== d.p2.time) {
+          } else if (kind === 'trendline' && d.p1 && d.p2 && d.p1.time !== d.p2.time) {
             const pts = d.p1.time < d.p2.time ? [d.p1, d.p2] : [d.p2, d.p1];
             const t = chart.addSeries(LWC.LineSeries, {
               color: d.color || '#38BDF8',
@@ -340,7 +409,10 @@
             return;
           }
           const bar = lastBarsByTime.get(param.time);
-          if (bar) postToFlutter('hover', bar);
+          if (bar) {
+            const rsi14 = lastRsiByTime.get(param.time);
+            postToFlutter('hover', rsi14 !== undefined ? { ...bar, rsi: rsi14 } : bar);
+          }
         });
 
         chart.subscribeClick((param) => {

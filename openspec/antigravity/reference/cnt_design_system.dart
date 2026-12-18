@@ -11,7 +11,9 @@
 //    CntSegmentedTabs, CntRightDrawer (460px desktop / 24px bottom sheet mobile).
 
 import 'dart:ui';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 @immutable
@@ -790,7 +792,301 @@ class CntSectionCard extends StatelessWidget {
   }
 }
 
-/// Segmented Control matching CntTabs(variant: 'segmented') in DesignSystem.tsx (ZERO Material checkmark pills!)
+/// Centralized Haptic Touch Engine (Safe no-op on Web; native Taptic Engine / Vibration on iOS & Android)
+enum CntHapticLevel { none, selection, light, medium, heavy }
+
+class CntHaptics {
+  static void trigger(CntHapticLevel level) {
+    if (kIsWeb || level == CntHapticLevel.none) return;
+    switch (level) {
+      case CntHapticLevel.selection:
+        HapticFeedback.selectionClick();
+      case CntHapticLevel.light:
+        HapticFeedback.lightImpact();
+      case CntHapticLevel.medium:
+        HapticFeedback.mediumImpact();
+      case CntHapticLevel.heavy:
+        HapticFeedback.heavyImpact();
+      case CntHapticLevel.none:
+        break;
+    }
+  }
+
+  static void selection() => trigger(CntHapticLevel.selection);
+  static void light() => trigger(CntHapticLevel.light);
+  static void medium() => trigger(CntHapticLevel.medium);
+  static void heavy() => trigger(CntHapticLevel.heavy);
+}
+
+/// 100% Isolated Tactile Pressable Button/Surface Wrapper.
+/// SOLVES NEIGHBOR PRESS/RIPPLE BLEED:
+/// - Owns its own private `_pressed` state (NEVER shared with sibling buttons!)
+/// - Wraps its InkWell inside its own `ClipRRect` + `Material(type: MaterialType.transparency)`
+///   so ripple/highlight NEVER bleeds onto neighboring buttons in a Row/Wrap!
+/// - Applies subtle Editorial Fintech spring scale (0.985) + Haptic Touch + Reduced Motion support.
+class CntPressable extends StatefulWidget {
+  const CntPressable({
+    super.key,
+    required this.child,
+    required this.onTap,
+    this.borderRadius = const BorderRadius.all(Radius.circular(10)),
+    this.haptic = CntHapticLevel.light,
+    this.pressedScale = 0.985,
+    this.enabled = true,
+    this.cursor = SystemMouseCursors.click,
+  });
+
+  final Widget child;
+  final VoidCallback? onTap;
+  final BorderRadius borderRadius;
+  final CntHapticLevel haptic;
+  final double pressedScale;
+  final bool enabled;
+  final MouseCursor cursor;
+
+  @override
+  State<CntPressable> createState() => _CntPressableState();
+}
+
+class _CntPressableState extends State<CntPressable> {
+  bool _pressed = false;
+
+  void _setPressed(bool next) {
+    if (_pressed == next || !mounted) return;
+    setState(() => _pressed = next);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final active = widget.enabled && widget.onTap != null;
+    final c = context.cnt;
+
+    return AnimatedScale(
+      scale: (_pressed && active && !reduceMotion) ? widget.pressedScale : 1.0,
+      duration: reduceMotion ? Duration.zero : const Duration(milliseconds: 140),
+      curve: Curves.easeOutCubic,
+      child: ClipRRect(
+        borderRadius: widget.borderRadius,
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            onTap: active
+                ? () {
+                    CntHaptics.trigger(widget.haptic);
+                    widget.onTap?.call();
+                  }
+                : null,
+            onHighlightChanged: (v) => _setPressed(v),
+            borderRadius: widget.borderRadius,
+            splashFactory: NoSplash.splashFactory,
+            hoverColor: c.primary.withValues(alpha: 0.06),
+            highlightColor: c.primary.withValues(alpha: 0.12),
+            mouseCursor: active ? widget.cursor : SystemMouseCursors.basic,
+            child: widget.child,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Real Company/Asset Logo via cached backend proxy (`/api/market/logo/$ticker`)
+/// with session negative-cache + crisp white medallion + zero-flash monogram fallback.
+/// NOTE: For `.svg` responses from `/api/market/logo/$ticker`, render with `flutter_svg` (`SvgPicture.network`)
+/// or detect SVG/PNG in a small logo loader helper; PNG/WebP work directly with `Image.network`.
+class CntAssetLogo extends StatefulWidget {
+  const CntAssetLogo({
+    super.key,
+    required this.ticker,
+    required this.code,
+    required this.bg,
+    required this.fg,
+    required this.apiBaseUrl,
+    this.size = 40,
+  });
+
+  final String ticker;
+  final String code;
+  final Color bg;
+  final Color fg;
+  final String apiBaseUrl;
+  final double size;
+
+  static final Set<String> _failedTickers = <String>{};
+  static const List<String> _nonLogoPrefixes = [
+    'TD-', 'LFT', 'NTN', 'LTN', 'CDB', 'LCI', 'LCA', 'VGBL', 'PGBL', 'PREV', 'CRI-', 'CRA-',
+  ];
+
+  @override
+  State<CntAssetLogo> createState() => _CntAssetLogoState();
+}
+
+class _CntAssetLogoState extends State<CntAssetLogo> {
+  late bool _failed;
+
+  String get _lookupKey =>
+      (widget.ticker.isNotEmpty ? widget.ticker : widget.code)
+          .trim()
+          .toUpperCase()
+          .replaceAll('.SA', '');
+
+  bool get _canFetch =>
+      _lookupKey.length >= 2 &&
+      _lookupKey.length <= 14 &&
+      !CntAssetLogo._nonLogoPrefixes.any((p) => _lookupKey.startsWith(p)) &&
+      !CntAssetLogo._failedTickers.contains(_lookupKey) &&
+      widget.apiBaseUrl.isNotEmpty;
+
+  @override
+  void initState() {
+    super.initState();
+    _failed = !_canFetch;
+  }
+
+  @override
+  void didUpdateWidget(covariant CntAssetLogo oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.ticker != widget.ticker || oldWidget.code != widget.code) {
+      _failed = !_canFetch;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cnt;
+    final t = context.cntText;
+    final radius = BorderRadius.circular(10);
+
+    Widget monogram() => Container(
+          width: widget.size,
+          height: widget.size,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: widget.bg,
+            borderRadius: radius,
+            border: Border.all(color: c.borderSubtle),
+          ),
+          child: Text(
+            widget.code,
+            maxLines: 1,
+            style: t.labelSemiBold.copyWith(
+              color: widget.fg,
+              fontSize: widget.size <= 36 ? 11 : 12,
+            ),
+          ),
+        );
+
+    if (_failed) return monogram();
+
+    final base = widget.apiBaseUrl.endsWith('/')
+        ? widget.apiBaseUrl.substring(0, widget.apiBaseUrl.length - 1)
+        : widget.apiBaseUrl;
+    final url = '$base/api/market/logo/${Uri.encodeComponent(_lookupKey)}';
+
+    return ClipRRect(
+      borderRadius: radius,
+      child: Container(
+        width: widget.size,
+        height: widget.size,
+        padding: EdgeInsets.all(widget.size * 0.16),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: radius,
+          border: Border.all(color: c.borderSubtle),
+        ),
+        child: Image.network(
+          url,
+          fit: BoxFit.contain,
+          filterQuality: FilterQuality.medium,
+          errorBuilder: (_, __, ___) {
+            CntAssetLogo._failedTickers.add(_lookupKey);
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted && !_failed) setState(() => _failed = true);
+            });
+            return const SizedBox.shrink();
+          },
+        ),
+      ),
+    );
+  }
+}
+
+/// Editorial Fintech Recessed Form Field Well (gives bespoke personality to all inputs & modals)
+class CntFieldWell extends StatelessWidget {
+  const CntFieldWell({
+    super.key,
+    required this.label,
+    required this.child,
+    this.hint,
+    this.prefixText,
+    this.suffixText,
+    this.errorText,
+  });
+
+  final String label;
+  final Widget child;
+  final String? hint;
+  final String? prefixText;
+  final String? suffixText;
+  final String? errorText;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cnt;
+    final t = context.cntText;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final wellBg = isDark ? const Color(0xFF100C1D) : const Color(0xFFF3F1F9);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          children: [
+            Expanded(child: Text(label, style: t.label)),
+            if (hint != null) Text(hint!, style: t.micro),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Container(
+          constraints: const BoxConstraints(minHeight: 44),
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          decoration: BoxDecoration(
+            color: wellBg,
+            borderRadius: BorderRadius.circular(11),
+            border: Border.all(
+              color: errorText != null ? c.negative : c.borderSubtle,
+            ),
+          ),
+          child: Row(
+            children: [
+              if (prefixText != null) ...[
+                Text(
+                  prefixText!,
+                  style: t.labelSemiBold.copyWith(color: c.textSecondary),
+                ),
+                const SizedBox(width: 8),
+              ],
+              Expanded(child: child),
+              if (suffixText != null) ...[
+                const SizedBox(width: 8),
+                Text(suffixText!, style: t.micro),
+              ],
+            ],
+          ),
+        ),
+        if (errorText != null) ...[
+          const SizedBox(height: 4),
+          Text(errorText!, style: t.micro.copyWith(color: c.negative)),
+        ],
+      ],
+    );
+  }
+}
+
+/// Segmented Control matching CntTabs(variant: 'segmented') in DesignSystem.tsx
+/// Uses isolated CntPressable per item + smooth AnimatedContainer + Haptic selection!
 class CntSegmentedTabs<T> extends StatelessWidget {
   const CntSegmentedTabs({
     super.key,
@@ -807,19 +1103,26 @@ class CntSegmentedTabs<T> extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.cnt;
     final t = context.cntText;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+
     return Container(
       padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
         color: c.elevated,
         borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: c.borderSubtle),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           for (final item in items)
-            GestureDetector(
+            CntPressable(
+              borderRadius: BorderRadius.circular(7),
+              haptic: CntHapticLevel.selection,
               onTap: () => onChanged(item.id),
-              child: Container(
+              child: AnimatedContainer(
+                duration: reduceMotion ? Duration.zero : const Duration(milliseconds: 180),
+                curve: Curves.easeOutCubic,
                 constraints: const BoxConstraints(minHeight: 34),
                 padding: const EdgeInsets.symmetric(horizontal: 12),
                 alignment: Alignment.center,

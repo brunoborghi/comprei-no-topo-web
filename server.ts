@@ -1149,6 +1149,219 @@ async function startServer() {
     });
   });
 
+  // Real Company / Asset Logo Proxy with 24h Cache & Safe Monogram Fallback (GET /api/market/logo/:ticker)
+  interface LogoCacheEntry {
+    body: Buffer | null;
+    contentType: string;
+    expiresAt: number;
+  }
+
+  const logoCache = new Map<string, LogoCacheEntry>();
+  const LOGO_HIT_TTL_MS = 24 * 60 * 60 * 1000;
+  const LOGO_MISS_TTL_MS = 60 * 60 * 1000;
+  const LOGO_MAX_BYTES = 256 * 1024;
+  const LOGO_ALLOWED_TYPES = new Set([
+    'image/svg+xml',
+    'image/png',
+    'image/jpeg',
+    'image/webp',
+  ]);
+
+  const CURATED_LOGO_DOMAINS: Record<string, string> = {
+    ITUB: 'itau.com.br',
+    ITSA: 'itausa.com.br',
+    WEGE: 'weg.net',
+    PETR: 'petrobras.com.br',
+    VALE: 'vale.com',
+    BBAS: 'bb.com.br',
+    BBDC: 'bradesco.com.br',
+    BBSE: 'bbseguridade.com.br',
+    SANB: 'santander.com.br',
+    BPAC: 'btgpactual.com',
+    BTLG: 'btgpactual.com',
+    HGLG: 'patria.com',
+    HGRU: 'patria.com',
+    XPML: 'xp.com.br',
+    MXRF: 'xp.com.br',
+    XPLG: 'xp.com.br',
+    KNCR: 'kinea.com.br',
+    KNRI: 'kinea.com.br',
+    KNIP: 'kinea.com.br',
+    VISC: 'vincipartners.com',
+    VILG: 'vincipartners.com',
+    TAEE: 'taesa.com.br',
+    EGIE: 'engie.com.br',
+    ELET: 'eletrobras.com',
+    SBSP: 'sabesp.com.br',
+    ABEV: 'ambev.com.br',
+    SUZB: 'suzano.com.br',
+    PRIO: 'prio3.com.br',
+    RADL: 'rd.com.br',
+    LREN: 'lojasrenner.com.br',
+    RENT: 'localiza.com',
+    KLBN: 'klabin.com.br',
+    CPLE: 'copel.com',
+    CMIG: 'cemig.com.br',
+    B3SA: 'b3.com.br',
+    ROXO: 'nubank.com.br',
+    INBR: 'inter.co',
+    IVVB: 'blackrock.com',
+    BOVA: 'blackrock.com',
+    HASH: 'hashdex.com',
+    NVDA: 'nvidia.com',
+    AAPL: 'apple.com',
+    MSFT: 'microsoft.com',
+    GOOGL: 'google.com',
+    GOOG: 'google.com',
+    AMZN: 'amazon.com',
+    META: 'meta.com',
+    TSLA: 'tesla.com',
+    NFLX: 'netflix.com',
+    VOO: 'vanguard.com',
+    VNQ: 'vanguard.com',
+    VTI: 'vanguard.com',
+    SCHD: 'schwab.com',
+    QQQ: 'invesco.com',
+    IVV: 'blackrock.com',
+    SPY: 'ssga.com',
+    KO: 'coca-colacompany.com',
+    JNJ: 'jnj.com',
+    PG: 'pg.com',
+    O: 'realtyincome.com',
+  };
+
+  function sanitizeSvgBuffer(raw: Buffer): Buffer | null {
+    const text = raw.toString('utf8');
+    if (!/<svg[\s>]/i.test(text)) return null;
+    const cleaned = text
+      .replace(/<script[\s\S]*?<\/script>/gi, '')
+      .replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, '')
+      .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+      .replace(/(?:href|xlink:href)\s*=\s*["']\s*(?:javascript:|data:text\/html)[^"']*["']/gi, '');
+    return Buffer.from(cleaned, 'utf8');
+  }
+
+  function buildAllowlistedLogoCandidates(ticker: string): string[] {
+    const urls: string[] = [];
+    const baseCrypto = ticker.replace(/-(USD|BRL)$/i, '');
+    if (['BTC', 'ETH', 'SOL', 'ADA', 'XRP', 'BNB', 'LTC', 'LINK', 'MATIC', 'AVAX'].includes(baseCrypto)) {
+      urls.push(`https://assets.coincap.io/assets/icons/${baseCrypto.toLowerCase()}@2x.png`);
+    }
+
+    const isB3 = /^[A-Z]{4}\d{1,2}$/.test(ticker);
+    const root4 = ticker.slice(0, 4);
+    if (isB3) {
+      urls.push(`https://icons.brapi.dev/icons/${encodeURIComponent(ticker)}.svg`);
+      urls.push(`https://icons.brapi.dev/icons/${encodeURIComponent(root4)}.svg`);
+    } else if (/^[A-Z]{1,6}$/.test(ticker)) {
+      urls.push(`https://images.financialmodelingprep.com/symbol/${encodeURIComponent(ticker)}.png`);
+      if (/^[A-Z]{4}$/.test(ticker)) {
+        urls.push(`https://icons.brapi.dev/icons/${encodeURIComponent(ticker)}.svg`);
+      }
+    }
+
+    const domain = CURATED_LOGO_DOMAINS[ticker] || CURATED_LOGO_DOMAINS[root4];
+    if (domain) {
+      urls.push(`https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=128`);
+    }
+    return urls;
+  }
+
+  app.get('/api/market/logo/:ticker', async (req, res) => {
+    const rawTicker = String(req.params.ticker || '').trim().toUpperCase().replace(/\.SA$/i, '');
+    if (!/^[A-Z0-9.-]{1,14}$/.test(rawTicker)) {
+      res.status(400).json({ error: 'Ticker inválido.' });
+      return;
+    }
+
+    if (NON_EXCHANGE_PREFIXES.some((p) => rawTicker.startsWith(p))) {
+      res.status(404).end();
+      return;
+    }
+
+    const now = Date.now();
+    const cached = logoCache.get(rawTicker);
+    if (cached && cached.expiresAt > now) {
+      if (!cached.body) {
+        res.setHeader('Cache-Control', 'public, max-age=3600');
+        res.status(404).end();
+        return;
+      }
+      res.setHeader('Content-Type', cached.contentType);
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+      if (cached.contentType === 'image/svg+xml') {
+        res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'");
+      }
+      res.send(cached.body);
+      return;
+    }
+
+    const candidates = buildAllowlistedLogoCandidates(rawTicker);
+    for (const url of candidates) {
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 3500);
+        const upstream = await fetch(url, {
+          signal: controller.signal,
+          redirect: 'follow',
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (compatible; CompreiNoTopo/2.3)',
+            Accept: 'image/svg+xml,image/png,image/webp,image/jpeg,*/*;q=0.5',
+          },
+        }).finally(() => clearTimeout(timer));
+
+        if (!upstream.ok) continue;
+        const ctHeader = (upstream.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+        if (!LOGO_ALLOWED_TYPES.has(ctHeader)) continue;
+
+        const arrayBuf = await upstream.arrayBuffer();
+        if (arrayBuf.byteLength < 64 || arrayBuf.byteLength > LOGO_MAX_BYTES) continue;
+
+        let payload: Buffer | null = Buffer.from(arrayBuf);
+        if (ctHeader === 'image/svg+xml') {
+          payload = sanitizeSvgBuffer(payload);
+          if (!payload) continue;
+        }
+
+        if (logoCache.size >= 400) {
+          const firstKey = logoCache.keys().next().value;
+          if (firstKey) logoCache.delete(firstKey);
+        }
+        logoCache.set(rawTicker, {
+          body: payload,
+          contentType: ctHeader,
+          expiresAt: now + LOGO_HIT_TTL_MS,
+        });
+
+        res.setHeader('Content-Type', ctHeader);
+        res.setHeader('Cache-Control', 'public, max-age=86400');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+        if (ctHeader === 'image/svg+xml') {
+          res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'");
+        }
+        res.send(payload);
+        return;
+      } catch {
+        // try next allowlisted source
+      }
+    }
+
+    if (logoCache.size >= 400) {
+      const firstKey = logoCache.keys().next().value;
+      if (firstKey) logoCache.delete(firstKey);
+    }
+    logoCache.set(rawTicker, {
+      body: null,
+      contentType: 'application/octet-stream',
+      expiresAt: now + LOGO_MISS_TTL_MS,
+    });
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.status(404).end();
+  });
+
   // Server-Side Daily Market AI Briefing (POST /api/ai/market-briefing)
   app.post('/api/ai/market-briefing', async (req, res) => {
     const body = req.body as {

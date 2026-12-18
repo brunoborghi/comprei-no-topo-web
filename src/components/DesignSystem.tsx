@@ -79,27 +79,107 @@ export function BrandMark({ size = 28 }: { size?: number }) {
   );
 }
 
-/** Offline SVG/monogram asset logo */
+const FAILED_LOGO_KEYS = new Set<string>();
+const NON_LOGO_PREFIXES = ['TD-', 'LFT', 'NTN', 'LTN', 'CDB', 'LCI', 'LCA', 'VGBL', 'PGBL', 'PREV', 'CRI-', 'CRA-'];
+
+/** Real Company/Asset Logo via cached backend proxy (/api/market/logo/:ticker) with zero-flash monogram fallback */
 export function CntAssetLogo({
   code,
   bg,
   fg,
   size = 'md',
+  ticker,
 }: {
   code: string;
   bg: string;
   fg: string;
   size?: 'sm' | 'md' | 'lg';
+  ticker?: string;
 }) {
+  const lookupKey = (ticker || code || '').trim().toUpperCase().replace(/\.SA$/i, '');
+  const canTryRemote =
+    lookupKey.length >= 2 &&
+    lookupKey.length <= 14 &&
+    /^[A-Z0-9.-]+$/.test(lookupKey) &&
+    !NON_LOGO_PREFIXES.some((p) => lookupKey.startsWith(p)) &&
+    !FAILED_LOGO_KEYS.has(lookupKey);
+
+  const [imgFailed, setImgFailed] = useState(!canTryRemote);
+  const [imgLoaded, setImgLoaded] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(!canTryRemote);
+    setImgLoaded(false);
+  }, [lookupKey, canTryRemote]);
+
   const dim =
     size === 'sm' ? 'w-9 h-9 text-[11px]' : size === 'lg' ? 'w-12 h-12 text-sm' : 'w-10 h-10 text-xs';
+  const imgPad = size === 'sm' ? 'p-1.5' : size === 'lg' ? 'p-2' : 'p-1.5';
+
   return (
     <div
-      className={`${dim} rounded-[10px] font-bold tracking-tight flex items-center justify-center shrink-0 select-none`}
-      style={{ backgroundColor: bg, color: fg }}
+      className={`${dim} relative rounded-[10px] font-bold tracking-tight flex items-center justify-center shrink-0 select-none overflow-hidden ring-1 ring-black/8 dark:ring-white/10 transition-colors`}
+      style={{
+        backgroundColor: imgLoaded && !imgFailed ? '#FFFFFF' : bg,
+        color: fg,
+      }}
       aria-hidden="true"
     >
-      {code}
+      {(!imgLoaded || imgFailed) && <span>{code}</span>}
+      {!imgFailed && (
+        <img
+          src={`/api/market/logo/${encodeURIComponent(lookupKey)}`}
+          alt=""
+          referrerPolicy="no-referrer"
+          loading="lazy"
+          decoding="async"
+          onLoad={() => setImgLoaded(true)}
+          onError={() => {
+            FAILED_LOGO_KEYS.add(lookupKey);
+            setImgFailed(true);
+          }}
+          className={`absolute inset-0 w-full h-full object-contain ${imgPad} transition-opacity duration-200 ${
+            imgLoaded ? 'opacity-100' : 'opacity-0'
+          }`}
+        />
+      )}
+    </div>
+  );
+}
+
+/** Editorial Fintech Form Field Well with clean label, optional adornment & helper/error text */
+export function CntFieldWell({
+  label,
+  hint,
+  prefix,
+  suffix,
+  children,
+}: {
+  label: string;
+  hint?: string;
+  prefix?: React.ReactNode;
+  suffix?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <label className="text-xs font-medium text-[var(--cnt-text-secondary)]">{label}</label>
+        {hint && <span className="text-[11px] text-[var(--cnt-text-secondary)] tnum">{hint}</span>}
+      </div>
+      <div className="cnt-field-well rounded-[11px] flex items-center min-h-[44px] px-3 gap-2">
+        {prefix && (
+          <span className="text-xs font-semibold text-[var(--cnt-text-secondary)] select-none shrink-0">
+            {prefix}
+          </span>
+        )}
+        <div className="flex-1 min-w-0">{children}</div>
+        {suffix && (
+          <span className="text-xs font-medium text-[var(--cnt-text-secondary)] shrink-0">
+            {suffix}
+          </span>
+        )}
+      </div>
     </div>
   );
 }

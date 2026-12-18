@@ -179,6 +179,53 @@
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
+/* Editorial Fintech Form Field Wells & Tactile Pressables */
+.cnt-field-well {
+  background-color: #f3f1f9;
+  border: 1px solid var(--cnt-border-subtle);
+  transition: border-color 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.dark .cnt-field-well {
+  background-color: #100c1d;
+}
+
+.cnt-field-well:hover {
+  border-color: var(--cnt-border-strong);
+}
+
+.cnt-field-well:focus-within {
+  border-color: #7c3aed;
+  box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.18);
+}
+
+.cnt-pressable {
+  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.cnt-pressable:active {
+  transform: scale(0.985);
+}
+
+@keyframes cntFadeSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.cnt-enter {
+  animation: cntFadeSlideIn 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

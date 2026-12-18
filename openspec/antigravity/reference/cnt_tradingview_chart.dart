@@ -203,6 +203,8 @@ String buildCntTradingViewPayload({
   required String chartStyle, // 'candlestick' | 'line' | 'area'
   required CntTvIndicatorFlags indicators,
   required bool isIntraday,
+  int intervalSeconds = 300,
+  String intervalLabel = '5 min',
   List<CntTvDrawing> drawings = const [],
 }) {
   return jsonEncode({
@@ -211,6 +213,8 @@ String buildCntTradingViewPayload({
     'chartStyle': chartStyle,
     'indicators': indicators.toJson(),
     'isIntraday': isIntraday,
+    'intervalSeconds': intervalSeconds,
+    'intervalLabel': intervalLabel,
     'drawings': drawings.map((d) => d.toJson()).toList(),
   });
 }
@@ -219,6 +223,24 @@ String buildCntTradingViewPayload({
 class CntLiveMarketHelpers {
   static final _intBr = NumberFormat('#,##0', 'pt_BR');
   static final _dec2Br = NumberFormat('#,##0.00', 'pt_BR');
+
+  /// Maps timeframe button IDs ('1D','5D','1M','3M','6M','1A','5A') to candlestick duration in seconds
+  /// for the live candle-close countdown timer inside assets/charts/tv_chart.html.
+  static int timeframeIntervalSeconds(String timeframeId) => switch (timeframeId) {
+        '1D' => 300, // 5m
+        '5D' => 900, // 15m
+        '1M' => 3600, // 1h
+        '5A' => 604800, // 1wk
+        _ => 86400, // 1d
+      };
+
+  static String timeframeIntervalLabel(String timeframeId) => switch (timeframeId) {
+        '1D' => '5 min',
+        '5D' => '15 min',
+        '1M' => '1 hora',
+        '5A' => 'Semanal',
+        _ => 'Diário',
+      };
 
   /// Filters out non-exchange-traded instruments (Tesouro Direto, CDB, LCI, LCA, Previdência)
   /// so assets like `LFT-2029` or `VGBL-IPCA` NEVER leak into the "Carteira:" exchange quick-bar.

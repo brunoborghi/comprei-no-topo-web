@@ -1,13 +1,12 @@
-// Reference Analytical Charts (Syncfusion Flutter Charts — 1:1 Visual Parity + 60 FPS Performance)
-// Replaces bare fl_chart and enforces:
+// Reference Analytical Charts (Syncfusion Flutter Charts — 1:1 Visual Parity, 60 FPS & Magnetic Hover)
+// Enforces:
 //   - RepaintBoundary around every SfCartesianChart / SfCircularChart
 //   - animationDuration: 0 on reactive/filterable/slider-driven series (ZERO 1500ms jank!)
+//   - CONTINUOUS MAGNETIC HOVER: MouseRegion.onHover triggers TrackballBehavior.show(dx, dy, 'pixel')
+//     anywhere in the vertical slice (no hunting for 4px points!) + mobile touch scrub with HapticFeedback
 //   - Single-line Y-axis formatting ("100k", "R$ 400" — never wraps onto 2 lines)
 //   - Pre-computed context.cntText (ZERO GoogleFonts.*() calls inside build())
 //   - Proper bar thickness (width: 0.58, spacing: 0.1) + onPointTap month filter in Dividends
-//
-// Add to pubspec.yaml:
-//   flutter pub add syncfusion_flutter_charts
 
 import 'package:flutter/material.dart';
 import 'package:syncfusion_flutter_charts/charts.dart';
@@ -38,8 +37,8 @@ String formatCompactAxisBrl(double v, {bool prefixR = false}) {
 }
 
 /// 1:1 match for Recharts AreaChart + dashed invested Line in src/views/PulsoView.tsx
-/// Also reusable for Simulador FIRE projection with animationDuration = 0.
-class CntWealthEvolutionChart extends StatelessWidget {
+/// Supports continuous magnetic hover on Desktop/Web (anywhere vertically) and haptic touch scrub on Mobile.
+class CntWealthEvolutionChart extends StatefulWidget {
   const CntWealthEvolutionChart({
     super.key,
     required this.data,
@@ -54,86 +53,134 @@ class CntWealthEvolutionChart extends StatelessWidget {
   final double animationDuration;
 
   @override
+  State<CntWealthEvolutionChart> createState() => _CntWealthEvolutionChartState();
+}
+
+class _CntWealthEvolutionChartState extends State<CntWealthEvolutionChart> {
+  late TrackballBehavior _trackball;
+  int? _lastHapticIndex;
+
+  @override
+  void initState() {
+    super.initState();
+    _trackball = _buildTrackball(CntColors.dark, CntTextStyles.fromColors(CntColors.dark));
+  }
+
+  TrackballBehavior _buildTrackball(CntColors c, CntTextStyles t) {
+    return TrackballBehavior(
+      enable: true,
+      activationMode: ActivationMode.singleTap,
+      shouldAlwaysShow: false,
+      tooltipDisplayMode: TrackballDisplayMode.groupAllPoints,
+      lineType: TrackballLineType.vertical,
+      lineWidth: 1.2,
+      lineColor: c.primary.withValues(alpha: 0.65),
+      lineDashArray: const <double>[4, 4],
+      markerSettings: TrackballMarkerSettings(
+        markerVisibility: TrackballVisibilityMode.visible,
+        height: 8,
+        width: 8,
+        borderWidth: 2,
+        borderColor: c.card,
+        color: CntColors.chartPortfolioLine,
+      ),
+      tooltipSettings: InteractiveTooltip(
+        color: c.elevated,
+        borderColor: c.borderStrong,
+        borderWidth: 1,
+        textStyle: t.tableCell.copyWith(fontSize: 12),
+      ),
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
     final c = context.cnt;
-    final axisStyle = context.cntText.tableCellMuted.copyWith(fontSize: 11);
+    final t = context.cntText;
+    final axisStyle = t.tableCellMuted.copyWith(fontSize: 11);
+    _trackball = _buildTrackball(c, t);
 
     return RepaintBoundary(
       child: SizedBox(
-        height: height,
-        child: SfCartesianChart(
-          plotAreaBorderWidth: 0,
-          margin: const EdgeInsets.fromLTRB(4, 10, 12, 0),
-          primaryXAxis: CategoryAxis(
-            axisLine: const AxisLine(width: 0),
-            majorTickLines: const MajorTickLines(width: 0),
-            majorGridLines: const MajorGridLines(width: 0),
-            labelStyle: axisStyle,
-          ),
-          primaryYAxis: NumericAxis(
-            axisLine: const AxisLine(width: 0),
-            majorTickLines: const MajorTickLines(width: 0),
-            majorGridLines: MajorGridLines(
-              width: 1,
-              dashArray: const <double>[3, 4],
-              color: c.borderSubtle,
-            ),
-            axisLabelFormatter: (AxisLabelRenderDetails args) {
-              return ChartAxisLabel(
-                formatCompactAxisBrl(args.value.toDouble()),
-                axisStyle,
-              );
+        height: widget.height,
+        child: MouseRegion(
+          cursor: SystemMouseCursors.precise,
+          onHover: (event) {
+            // Continuous magnetic hover anywhere in the vertical chart slice!
+            _trackball.show(event.localPosition.dx, event.localPosition.dy, 'pixel');
+          },
+          onExit: (_) {
+            _lastHapticIndex = null;
+            _trackball.hide();
+          },
+          child: SfCartesianChart(
+            plotAreaBorderWidth: 0,
+            margin: const EdgeInsets.fromLTRB(4, 10, 12, 0),
+            onTrackballPositionChanging: (TrackballArgs args) {
+              final idx = args.chartPointInfo.dataPointIndex;
+              if (idx != null && idx != _lastHapticIndex) {
+                _lastHapticIndex = idx;
+                CntHaptics.selection();
+              }
             },
-          ),
-          trackballBehavior: TrackballBehavior(
-            enable: true,
-            activationMode: ActivationMode.singleTap,
-            tooltipDisplayMode: TrackballDisplayMode.groupAllPoints,
-            lineType: TrackballLineType.vertical,
-            lineColor: c.borderStrong,
-            lineDashArray: const <double>[4, 4],
-            tooltipSettings: InteractiveTooltip(
-              color: c.elevated,
-              borderColor: c.borderStrong,
-              borderWidth: 1,
-              textStyle: context.cntText.tableCell.copyWith(fontSize: 12),
+            primaryXAxis: CategoryAxis(
+              axisLine: const AxisLine(width: 0),
+              majorTickLines: const MajorTickLines(width: 0),
+              majorGridLines: const MajorGridLines(width: 0),
+              labelStyle: axisStyle,
             ),
-          ),
-          series: <CartesianSeries<WealthPoint, String>>[
-            SplineAreaSeries<WealthPoint, String>(
-              name: 'Patrimônio',
-              animationDuration: animationDuration,
-              dataSource: data,
-              xValueMapper: (p, _) => p.month,
-              yValueMapper: (p, _) => p.portfolioBrl,
-              borderColor: CntColors.chartPortfolioLine,
-              borderWidth: 2.5,
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [
-                  CntColors.chartPortfolioFill.withValues(alpha: 0.32),
-                  CntColors.chartPortfolioFill.withValues(alpha: 0.02),
-                ],
+            primaryYAxis: NumericAxis(
+              axisLine: const AxisLine(width: 0),
+              majorTickLines: const MajorTickLines(width: 0),
+              majorGridLines: MajorGridLines(
+                width: 1,
+                dashArray: const <double>[3, 4],
+                color: c.borderSubtle,
               ),
-              markerSettings: MarkerSettings(
-                isVisible: false,
-                color: CntColors.chartPortfolioLine,
-                borderColor: c.card,
-                borderWidth: 2,
+              axisLabelFormatter: (AxisLabelRenderDetails args) {
+                return ChartAxisLabel(
+                  formatCompactAxisBrl(args.value.toDouble()),
+                  axisStyle,
+                );
+              },
+            ),
+            trackballBehavior: _trackball,
+            series: <CartesianSeries<WealthPoint, String>>[
+              SplineAreaSeries<WealthPoint, String>(
+                name: 'Patrimônio',
+                animationDuration: widget.animationDuration,
+                dataSource: widget.data,
+                xValueMapper: (p, _) => p.month,
+                yValueMapper: (p, _) => p.portfolioBrl,
+                borderColor: CntColors.chartPortfolioLine,
+                borderWidth: 2.5,
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    CntColors.chartPortfolioFill.withValues(alpha: 0.32),
+                    CntColors.chartPortfolioFill.withValues(alpha: 0.02),
+                  ],
+                ),
+                markerSettings: MarkerSettings(
+                  isVisible: false,
+                  color: CntColors.chartPortfolioLine,
+                  borderColor: c.card,
+                  borderWidth: 2,
+                ),
               ),
-            ),
-            SplineSeries<WealthPoint, String>(
-              name: 'Capital aplicado',
-              animationDuration: animationDuration,
-              dataSource: data,
-              xValueMapper: (p, _) => p.month,
-              yValueMapper: (p, _) => p.investedBrl,
-              color: c.textSecondary,
-              width: 1.6,
-              dashArray: const <double>[5, 5],
-            ),
-          ],
+              SplineSeries<WealthPoint, String>(
+                name: 'Capital aplicado',
+                animationDuration: widget.animationDuration,
+                dataSource: widget.data,
+                xValueMapper: (p, _) => p.month,
+                yValueMapper: (p, _) => p.investedBrl,
+                color: c.textSecondary,
+                width: 1.6,
+                dashArray: const <double>[5, 5],
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -156,10 +203,10 @@ class MonthlyDividendBarPoint {
   final double estimatedBrl;
 }
 
-/// 1:1 match for Monthly Stacked Dividend Bars in src/views/ProventosView.tsx
-/// Fixes skinny vertical sticks by setting width: 0.58 + spacing: 0.1 + rounded top corners,
-/// and supports clicking any month bar (onMonthTapped) to filter the ledger below.
-class CntMonthlyDividendsBarChart extends StatelessWidget {
+/// 1:1 match for Monthly Stacked Dividend Bars in src/views/FluxoRendaView.tsx
+/// Fixes skinny sticks (width: 0.58 + spacing: 0.1 + rounded top), adds magnetic vertical hover trackball,
+/// and supports clicking any month bar (onMonthTapped) + haptic click to filter the ledger below.
+class CntMonthlyDividendsBarChart extends StatefulWidget {
   const CntMonthlyDividendsBarChart({
     super.key,
     required this.data,
@@ -176,94 +223,136 @@ class CntMonthlyDividendsBarChart extends StatelessWidget {
   final double animationDuration;
 
   @override
+  State<CntMonthlyDividendsBarChart> createState() => _CntMonthlyDividendsBarChartState();
+}
+
+class _CntMonthlyDividendsBarChartState extends State<CntMonthlyDividendsBarChart> {
+  late TrackballBehavior _trackball;
+  int? _lastHapticIndex;
+
+  @override
+  void initState() {
+    super.initState();
+    _trackball = TrackballBehavior(enable: true);
+  }
+
+  @override
   Widget build(BuildContext context) {
     final c = context.cnt;
-    final axisStyle = context.cntText.tableCellMuted.copyWith(fontSize: 11);
+    final t = context.cntText;
+    final axisStyle = t.tableCellMuted.copyWith(fontSize: 11);
+
+    _trackball = TrackballBehavior(
+      enable: true,
+      activationMode: ActivationMode.singleTap,
+      tooltipDisplayMode: TrackballDisplayMode.groupAllPoints,
+      lineType: TrackballLineType.vertical,
+      lineColor: c.borderStrong,
+      lineDashArray: const <double>[3, 3],
+      tooltipSettings: InteractiveTooltip(
+        color: c.elevated,
+        borderColor: c.borderStrong,
+        borderWidth: 1,
+        textStyle: t.tableCell.copyWith(fontSize: 12),
+      ),
+    );
 
     Color dimIfUnselected(Color base, String monthKey) {
-      if (selectedMonthKey == null || selectedMonthKey == monthKey) return base;
+      if (widget.selectedMonthKey == null || widget.selectedMonthKey == monthKey) return base;
       return base.withValues(alpha: 0.28);
     }
 
     void handleTap(ChartPointDetails details) {
       final idx = details.pointIndex;
-      if (idx == null || idx < 0 || idx >= data.length) return;
-      final tappedKey = data[idx].monthKey;
-      onMonthTapped?.call(selectedMonthKey == tappedKey ? null : tappedKey);
+      if (idx == null || idx < 0 || idx >= widget.data.length) return;
+      CntHaptics.selection();
+      final tappedKey = widget.data[idx].monthKey;
+      widget.onMonthTapped?.call(widget.selectedMonthKey == tappedKey ? null : tappedKey);
     }
 
     return RepaintBoundary(
       child: SizedBox(
-        height: height,
-        child: SfCartesianChart(
-          plotAreaBorderWidth: 0,
-          margin: const EdgeInsets.fromLTRB(4, 10, 12, 0),
-          primaryXAxis: CategoryAxis(
-            axisLine: const AxisLine(width: 0),
-            majorTickLines: const MajorTickLines(width: 0),
-            majorGridLines: const MajorGridLines(width: 0),
-            labelStyle: axisStyle,
-          ),
-          primaryYAxis: NumericAxis(
-            axisLine: const AxisLine(width: 0),
-            majorTickLines: const MajorTickLines(width: 0),
-            majorGridLines: MajorGridLines(
-              width: 1,
-              dashArray: const <double>[3, 4],
-              color: c.borderSubtle,
-            ),
-            axisLabelFormatter: (AxisLabelRenderDetails args) {
-              return ChartAxisLabel(
-                formatCompactAxisBrl(args.value.toDouble(), prefixR: true),
-                axisStyle,
-              );
+        height: widget.height,
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          onHover: (event) {
+            _trackball.show(event.localPosition.dx, event.localPosition.dy, 'pixel');
+          },
+          onExit: (_) {
+            _lastHapticIndex = null;
+            _trackball.hide();
+          },
+          child: SfCartesianChart(
+            plotAreaBorderWidth: 0,
+            margin: const EdgeInsets.fromLTRB(4, 10, 12, 0),
+            trackballBehavior: _trackball,
+            onTrackballPositionChanging: (args) {
+              final idx = args.chartPointInfo.dataPointIndex;
+              if (idx != null && idx != _lastHapticIndex) {
+                _lastHapticIndex = idx;
+                CntHaptics.selection();
+              }
             },
+            primaryXAxis: CategoryAxis(
+              axisLine: const AxisLine(width: 0),
+              majorTickLines: const MajorTickLines(width: 0),
+              majorGridLines: const MajorGridLines(width: 0),
+              labelStyle: axisStyle,
+            ),
+            primaryYAxis: NumericAxis(
+              axisLine: const AxisLine(width: 0),
+              majorTickLines: const MajorTickLines(width: 0),
+              majorGridLines: MajorGridLines(
+                width: 1,
+                dashArray: const <double>[3, 4],
+                color: c.borderSubtle,
+              ),
+              axisLabelFormatter: (AxisLabelRenderDetails args) {
+                return ChartAxisLabel(
+                  formatCompactAxisBrl(args.value.toDouble(), prefixR: true),
+                  axisStyle,
+                );
+              },
+            ),
+            series: <CartesianSeries<MonthlyDividendBarPoint, String>>[
+              StackedColumnSeries<MonthlyDividendBarPoint, String>(
+                name: 'Recebido',
+                animationDuration: widget.animationDuration,
+                width: 0.58,
+                spacing: 0.1,
+                borderRadius: const BorderRadius.vertical(top: Radius.circular(6)),
+                dataSource: widget.data,
+                xValueMapper: (p, _) => p.monthLabel,
+                yValueMapper: (p, _) => p.receivedBrl,
+                pointColorMapper: (p, _) => dimIfUnselected(c.accent, p.monthKey),
+                onPointTap: handleTap,
+              ),
+              StackedColumnSeries<MonthlyDividendBarPoint, String>(
+                name: 'Anunciado',
+                animationDuration: widget.animationDuration,
+                width: 0.58,
+                spacing: 0.1,
+                borderRadius: const BorderRadius.vertical(top: Radius.circular(6)),
+                dataSource: widget.data,
+                xValueMapper: (p, _) => p.monthLabel,
+                yValueMapper: (p, _) => p.announcedBrl,
+                pointColorMapper: (p, _) => dimIfUnselected(c.info, p.monthKey),
+                onPointTap: handleTap,
+              ),
+              StackedColumnSeries<MonthlyDividendBarPoint, String>(
+                name: 'Estimado',
+                animationDuration: widget.animationDuration,
+                width: 0.58,
+                spacing: 0.1,
+                borderRadius: const BorderRadius.vertical(top: Radius.circular(6)),
+                dataSource: widget.data,
+                xValueMapper: (p, _) => p.monthLabel,
+                yValueMapper: (p, _) => p.estimatedBrl,
+                pointColorMapper: (p, _) => dimIfUnselected(c.warning, p.monthKey),
+                onPointTap: handleTap,
+              ),
+            ],
           ),
-          tooltipBehavior: TooltipBehavior(
-            enable: true,
-            color: c.elevated,
-            borderColor: c.borderStrong,
-            borderWidth: 1,
-            textStyle: context.cntText.tableCell.copyWith(fontSize: 12),
-          ),
-          series: <CartesianSeries<MonthlyDividendBarPoint, String>>[
-            StackedColumnSeries<MonthlyDividendBarPoint, String>(
-              name: 'Recebido',
-              animationDuration: animationDuration,
-              width: 0.58,
-              spacing: 0.1,
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(6)),
-              dataSource: data,
-              xValueMapper: (p, _) => p.monthLabel,
-              yValueMapper: (p, _) => p.receivedBrl,
-              pointColorMapper: (p, _) => dimIfUnselected(c.accent, p.monthKey),
-              onPointTap: handleTap,
-            ),
-            StackedColumnSeries<MonthlyDividendBarPoint, String>(
-              name: 'Anunciado',
-              animationDuration: animationDuration,
-              width: 0.58,
-              spacing: 0.1,
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(6)),
-              dataSource: data,
-              xValueMapper: (p, _) => p.monthLabel,
-              yValueMapper: (p, _) => p.announcedBrl,
-              pointColorMapper: (p, _) => dimIfUnselected(c.info, p.monthKey),
-              onPointTap: handleTap,
-            ),
-            StackedColumnSeries<MonthlyDividendBarPoint, String>(
-              name: 'Estimado',
-              animationDuration: animationDuration,
-              width: 0.58,
-              spacing: 0.1,
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(6)),
-              dataSource: data,
-              xValueMapper: (p, _) => p.monthLabel,
-              yValueMapper: (p, _) => p.estimatedBrl,
-              pointColorMapper: (p, _) => dimIfUnselected(c.warning, p.monthKey),
-              onPointTap: handleTap,
-            ),
-          ],
         ),
       ),
     );
@@ -332,6 +421,7 @@ class CntAllocationDonutChart extends StatelessWidget {
                   onPointTap: (details) {
                     final idx = details.pointIndex;
                     if (idx != null && idx >= 0 && idx < slices.length) {
+                      CntHaptics.selection();
                       onSliceTapped?.call(slices[idx]);
                     }
                   },

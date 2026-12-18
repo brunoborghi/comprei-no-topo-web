@@ -91,6 +91,65 @@ const TIMEFRAMES: TimeframeSpec[] = [
   { id: '5A', label: '5A', range: '5y', interval: '1wk', detail: 'Semanal' },
 ];
 
+const INTERVAL_SECONDS_MAP: Record<string, number> = {
+  '5m': 300,
+  '15m': 900,
+  '1h': 3600,
+  '1d': 86400,
+  '1wk': 604800,
+};
+
+function formatCandleRemainingSec(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return h > 0 ? `${pad(h)}:${pad(m)}:${pad(r)}` : `${pad(m)}:${pad(r)}`;
+}
+
+/** Isolated 1-second candle-close countdown overlay (zero parent/chart re-renders) */
+function CandleCountdownOverlay({
+  interval,
+  detail,
+  visible,
+}: {
+  interval: string;
+  detail: string;
+  visible: boolean;
+}) {
+  const intervalSec = INTERVAL_SECONDS_MAP[interval] || 300;
+  const [remaining, setRemaining] = useState<number>(() => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    return intervalSec - (nowSec % intervalSec);
+  });
+
+  useEffect(() => {
+    if (!visible) return;
+    const tick = () => {
+      const nowSec = Math.floor(Date.now() / 1000);
+      setRemaining(intervalSec - (nowSec % intervalSec));
+    };
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
+  }, [intervalSec, visible]);
+
+  if (!visible) return null;
+
+  return (
+    <div
+      aria-label={`Tempo restante da vela ${detail}`}
+      className="pointer-events-none absolute top-2.5 right-[70px] z-[6] inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--cnt-primary)]/30 bg-[var(--cnt-card)]/90 px-2.5 py-1 text-[11px] font-semibold tnum text-[var(--cnt-accent)] backdrop-blur-sm"
+    >
+      <span className="w-1.5 h-1.5 rounded-full bg-[var(--cnt-primary)]" aria-hidden="true" />
+      <span>
+        Vela {detail} · {formatCandleRemainingSec(remaining)}
+      </span>
+    </div>
+  );
+}
+
 type ChartStyleMode = 'candlestick' | 'line' | 'area';
 type DrawToolMode = 'cursor' | 'horizontal' | 'trendline';
 type MobileSheetKind = 'indicators' | 'tools' | 'portfolio' | null;
@@ -954,7 +1013,14 @@ export function LiveMarketView({
           </button>
         </div>
       ) : (
-        <div ref={chartHostRef} className={`w-full ${isFullscreen ? 'h-full' : ''}`} />
+        <>
+          <CandleCountdownOverlay
+            interval={activeTimeframe.interval}
+            detail={activeTimeframe.detail}
+            visible={chartStyle === 'candlestick' && bars.length > 0 && !loadingCandles}
+          />
+          <div ref={chartHostRef} className={`w-full ${isFullscreen ? 'h-full' : ''}`} />
+        </>
       )}
     </div>
   );

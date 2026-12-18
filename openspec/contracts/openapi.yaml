@@ -117,6 +117,32 @@ paths:
                     items:
                       $ref: '#/components/schemas/MarketSearchItem'
 
+  /api/market/logo/{ticker}:
+    get:
+      operationId: getMarketAssetLogo
+      summary: Proxy cacheado (24h) de logo oficial de empresa, FII ou cripto (B3, EUA e Global)
+      parameters:
+        - name: ticker
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[A-Za-z0-9.-]{1,14}$'
+      responses:
+        '200':
+          description: Imagem oficial validada (SVG sanitizado, PNG, JPEG ou WebP) com Cache-Control de 24h
+          content:
+            image/svg+xml:
+              schema: { type: string, format: binary }
+            image/png:
+              schema: { type: string, format: binary }
+            image/webp:
+              schema: { type: string, format: binary }
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          description: Logo não encontrado (cliente deve exibir fallback monograma sem retentar na sessão)
+
   /api/market/news:
     get:
       operationId: getMarketNews
