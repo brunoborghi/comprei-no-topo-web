@@ -1,15 +1,14 @@
 #!/usr/bin/env bash
 # sync-openspec-to-flutter.sh
-# Sincroniza a pasta openspec/ (specs, contratos, changes, scripts) e os arquivos
-# de configuração do Google Antigravity (AGENTS.md, .agents/rules, .agents/workflows)
-# a partir do repositório web upstream (Repo A) para o repositório Flutter (Repo B).
+# Sincroniza do repositório web upstream (Repo A) para o repositório Flutter (Repo B):
+#   1. ./openspec/ (specs, contratos, changes, VISUAL_BLUEPRINT, referências Dart e assets TradingView)
+#   2. ./AGENTS.md, ./.agents/rules/* e ./.agents/workflows/* (configuração do Google Antigravity)
+#   3. ./assets/charts/* (TradingView Lightweight Charts v5 local bundle + tv_chart.html)
+#   4. ./openspec/_web_ref/src/ (espelho somente-leitura de src/views, src/components, src/utils e index.css
+#      para que o Antigravity inspecione o layout exato do protótipo antes de portar cada tela!)
 #
 # Uso (dentro da raiz do repositório Flutter - Repo B):
 #   ./openspec/scripts/sync-openspec-to-flutter.sh <REPO_A_URL_OU_CAMINHO_LOCAL> [BRANCH]
-#
-# Exemplos:
-#   ./openspec/scripts/sync-openspec-to-flutter.sh https://github.com/org/comprei-no-topo-web.git main
-#   ./openspec/scripts/sync-openspec-to-flutter.sh ../comprei-no-topo-web
 
 set -euo pipefail
 
@@ -31,19 +30,20 @@ cleanup() {
 }
 trap cleanup EXIT
 
-SOURCE_OPENSPEC=""
+REPO_ROOT=""
 
 if [[ -d "$SOURCE/openspec" ]]; then
-  echo "[OpenSpec Sync] Usando diretorio local: $SOURCE/openspec"
-  SOURCE_OPENSPEC="$SOURCE/openspec"
+  echo "[OpenSpec Sync] Usando diretorio local: $SOURCE"
+  REPO_ROOT="$SOURCE"
 else
-  echo "[OpenSpec Sync] Clonando openspec/ de $SOURCE (branch: $BRANCH)..."
+  echo "[OpenSpec Sync] Clonando openspec/ e referencia visual web de $SOURCE (branch: $BRANCH)..."
   TMP_DIR="$(mktemp -d)"
   git clone --depth 1 --filter=blob:none --sparse --branch "$BRANCH" "$SOURCE" "$TMP_DIR" >/dev/null
-  git -C "$TMP_DIR" sparse-checkout set openspec >/dev/null
-  SOURCE_OPENSPEC="$TMP_DIR/openspec"
+  git -C "$TMP_DIR" sparse-checkout set openspec src/views src/components src/utils src/index.css src/data/syntheticData.ts >/dev/null
+  REPO_ROOT="$TMP_DIR"
 fi
 
+SOURCE_OPENSPEC="$REPO_ROOT/openspec"
 if [[ ! -d "$SOURCE_OPENSPEC" ]]; then
   echo "Erro: pasta 'openspec/' nao encontrada na origem informada."
   exit 1
@@ -52,10 +52,27 @@ fi
 echo "[OpenSpec Sync] Atualizando ./openspec/..."
 mkdir -p ./openspec
 if command -v rsync >/dev/null 2>&1; then
-  rsync -a --delete "$SOURCE_OPENSPEC/" ./openspec/
+  rsync -a --delete --exclude='_web_ref' "$SOURCE_OPENSPEC/" ./openspec/
 else
-  rm -rf ./openspec
-  cp -R "$SOURCE_OPENSPEC" ./openspec
+  find ./openspec -mindepth 1 -maxdepth 1 ! -name '_web_ref' -exec rm -rf {} +
+  cp -R "$SOURCE_OPENSPEC/." ./openspec/
+fi
+
+# Espelho somente-leitura das telas React reais para paridade visual 1:1 no Antigravity
+if [[ -d "$REPO_ROOT/src" ]]; then
+  echo "[OpenSpec Sync] Atualizando espelho visual somente-leitura ./openspec/_web_ref/src/..."
+  rm -rf ./openspec/_web_ref
+  mkdir -p ./openspec/_web_ref/src
+  for sub in views components utils; do
+    if [[ -d "$REPO_ROOT/src/$sub" ]]; then
+      cp -R "$REPO_ROOT/src/$sub" "./openspec/_web_ref/src/$sub"
+    fi
+  done
+  [[ -f "$REPO_ROOT/src/index.css" ]] && cp "$REPO_ROOT/src/index.css" ./openspec/_web_ref/src/index.css
+  if [[ -f "$REPO_ROOT/src/data/syntheticData.ts" ]]; then
+    mkdir -p ./openspec/_web_ref/src/data
+    cp "$REPO_ROOT/src/data/syntheticData.ts" ./openspec/_web_ref/src/data/syntheticData.ts
+  fi
 fi
 
 echo "[OpenSpec Sync] Atualizando AGENTS.md e .agents/ para o Google Antigravity..."
@@ -73,14 +90,27 @@ if [[ -d ./openspec/antigravity/workflows ]]; then
   cp -R ./openspec/antigravity/workflows/. ./.agents/workflows/
 fi
 
+# Copiar bundle local do TradingView Lightweight Charts v5 para assets/charts/ do Flutter
+if [[ -d ./openspec/antigravity/assets/charts ]]; then
+  echo "[OpenSpec Sync] Atualizando ./assets/charts/ (TradingView Lightweight Charts v5)..."
+  mkdir -p ./assets/charts
+  cp -R ./openspec/antigravity/assets/charts/. ./assets/charts/
+fi
+
 chmod +x ./openspec/scripts/sync-openspec-to-flutter.sh 2>/dev/null || true
 
 echo ""
 echo "[OpenSpec Sync] Sincronizacao concluida com sucesso!"
+echo "  - Specs, contratos e blueprints: ./openspec/"
+echo "  - Espelho visual React (somente-leitura): ./openspec/_web_ref/src/"
+echo "  - TradingView Lightweight Charts v5 local: ./assets/charts/"
+echo "  - Constituicao, regras e workflows Antigravity: ./AGENTS.md e ./.agents/"
 if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   echo ""
   echo "Resumo de alteracoes detectadas (git status):"
-  git status --short openspec/ AGENTS.md .agents/ || true
+  git status --short openspec/ AGENTS.md .agents/ assets/charts/ || true
   echo ""
-  echo "Proximo passo no Google Antigravity: execute /sync-openspec para analisar o impacto."
+  echo "Proximo passo no Google Antigravity:"
+  echo "  1) Para alinhar visual + TradingView + Syncfusion: /align-visual-parity"
+  echo "  2) Para analisar novas mudancas de spec: /sync-openspec"
 fi

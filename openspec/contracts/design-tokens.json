@@ -4,6 +4,30 @@
   "brand": {
     "name": "Comprei no Topo",
     "defaultTheme": "dark",
+    "markGradient": {
+      "start": "#8B5CF6",
+      "end": "#5B21B6",
+      "peakDot": "#E9D5FF",
+      "radius": 9
+    },
+    "assetClassColors": {
+      "Ações BR": "#9D7BFF",
+      "FIIs": "#38BDF8",
+      "Stocks EUA": "#34D399",
+      "Tesouro": "#FBBF24",
+      "Renda Fixa": "#818CF8",
+      "Previdência / Outros": "#F472B6"
+    },
+    "benchmarkColors": {
+      "portfolio": "#A78BFA",
+      "portfolioFillStart": "rgba(139, 92, 246, 0.32)",
+      "portfolioFillEnd": "rgba(139, 92, 246, 0.02)",
+      "CDI": "#38BDF8",
+      "IPCA": "#FBBF24",
+      "IBOV": "#34D399",
+      "IFIX": "#F472B6",
+      "SP500": "#818CF8"
+    },
     "themes": {
       "dark": {
         "label": "Obsidian Escuro",
@@ -100,12 +124,15 @@
   "typography": {
     "sansFamily": "IBM Plex Sans",
     "monoFamily": "IBM Plex Mono",
+    "iconFamily": "Lucide (strokeWidth 1.75 inactive / 2.0 active)",
     "tabularNumbersRequired": true,
     "scale": {
       "heroAmount": { "minPx": 32, "maxPx": 44, "weight": 700, "lineHeight": 1.12, "letterSpacing": -0.03 },
-      "pageTitle": { "px": 22, "weight": 600, "lineHeight": 1.27, "letterSpacing": -0.015 },
-      "sectionTitle": { "px": 16, "weight": 600, "lineHeight": 1.35 },
+      "kpiValue": { "px": 24, "mobilePx": 20, "weight": 600, "lineHeight": 1.2, "letterSpacing": -0.02 },
+      "pageTitle": { "px": 16, "mobilePx": 15, "weight": 600, "lineHeight": 1.3, "letterSpacing": -0.015 },
+      "sectionTitle": { "px": 15, "weight": 600, "lineHeight": 1.35, "letterSpacing": -0.01 },
       "body": { "px": 14, "weight": 400, "lineHeight": 1.45 },
+      "navItem": { "px": 13, "weight": 500, "activeWeight": 600 },
       "label": { "px": 12, "weight": 500, "lineHeight": 1.35 },
       "micro": { "px": 11, "weight": 500, "lineHeight": 1.3 }
     }
@@ -118,19 +145,33 @@
       "desktopMinPx": 1200,
       "wideDesktopMinPx": 1441
     },
+    "shell": {
+      "sidebarExpandedWidthPx": 252,
+      "sidebarCollapsedWidthPx": 76,
+      "desktopHeaderHeightPx": 64,
+      "mobileHeaderHeightPx": 56,
+      "mobileBottomNavHeightPx": 64,
+      "desktopContentPaddingH": 24,
+      "wideContentPaddingH": 40,
+      "mobileContentPaddingH": 12,
+      "detailDrawerWidthPx": 460
+    },
     "touchTargetMinDp": 44,
     "desktopTableRowHeightPx": { "comfortable": 44, "compact": 36 },
     "radii": {
       "sm": 8,
       "md": 10,
       "lg": 14,
-      "xl": 18,
-      "modal": 20
+      "kpiCard": 16,
+      "sectionCard": 18,
+      "modal": 20,
+      "bottomSheet": 24
     },
     "spacingUnitPx": 4,
     "rules": {
+      "flatBorderedSurfacesZeroElevation": true,
       "singleElevationDepth": true,
-      "avoidPillBloat": true,
+      "avoidMaterial3DefaultPillsAndTint": true,
       "fullWidthAbove1440": true
     }
   }

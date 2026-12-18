@@ -19,6 +19,7 @@ Use este workflow passando o número da onda (ex.: `/implement-wave 0`, `/implem
 1. **Ler as fontes de verdade antes de codar:**
    - Leia `openspec/specs/<capability>/spec.md`.
    - Leia as seções correspondentes em `openspec/contracts/firestore-contract.json`, `openapi.yaml` e `design-tokens.json`.
+   - Leia `openspec/antigravity/VISUAL_BLUEPRINT.md` e `openspec/antigravity/reference/cnt_design_system.dart` para garantir paridade visual 1:1 (sem Material 3 genérico).
    - Releia `.agents/rules/01-clean-architecture.md` a `05-testing-and-quality.md`.
 
 2. **Camada `domain/` primeiro (Dart puro):**

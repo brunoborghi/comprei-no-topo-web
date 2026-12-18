@@ -1,59 +1,86 @@
 ---
 name: responsive-design-tokens
-description: Mapeamento 1:1 de openspec/contracts/design-tokens.json para ThemeData/ThemeExtension, tipografia tabular, modo privacidade e responsividade Android/iOS/Web.
+description: Paridade visual 1:1 com o protótipo web Comprei no Topo (Obsidian Violet Dark & Editorial Light, zero Material 3 genérico, ícones Lucide, superfícies flat com borda 1px e responsividade Android/iOS/Web).
 ---
 
-# Regra 03 — Design Tokens e Responsividade Multiplataforma
+# Regra 03 — Paridade Visual 1:1, Design Tokens e Responsividade
 
-## 1. Fonte Única de Tokens
+> **ATENÇÃO CRÍTICA:** O app Flutter DEVE ser visualmente **praticamente idêntico** ao protótipo web do AI Studio. **NUNCA** deixe o app parecer um aplicativo Material Design 3 genérico (sem sombras pesadas, sem `surfaceTintColor`, sem pílulas gigantes de `NavigationBar`, sem `AppBar` padrão azul/roxo, sem `Icons.*` arredondados do Material).
 
-Todos os valores de cor, superfície, borda, tipografia, raios e breakpoints DEVEM espelhar `openspec/contracts/design-tokens.json`:
+---
 
-- **Obsidian Dark (Default):**
-  - `bgPrimary`: `#0E1117` | `bgSecondary`: `#161B22` | `bgTertiary`: `#1C2128`
-  - `borderDefault`: `#30363D` | `borderSubtle`: `#21262D`
-  - `textPrimary`: `#F0F6FC` | `textSecondary`: `#8B949E` | `textMuted`: `#6E7681`
-  - `accentPrimary`: `#2F81F7` | `positive`: `#2EA043` | `negative`: `#F85149` | `warning`: `#D29922`
-- **Editorial Light:**
-  - `bgPrimary`: `#F8FAFC` | `bgSecondary`: `#FFFFFF` | `bgTertiary`: `#F1F5F9`
-  - `borderDefault`: `#CBD5E1` | `borderSubtle`: `#E2E8F0`
-  - `textPrimary`: `#0F172A` | `textSecondary`: `#475569` | `textMuted`: `#64748B`
-  - `accentPrimary`: `#2563EB` | `positive`: `#16A34A` | `negative`: `#DC2626` | `warning`: `#CA8A04`
-- **Heatmap (níveis 0 a 5):** expostos via `ThemeExtension<AppSemanticColors>` para suportar Dark e Light sem condicionais espalhadas em widgets.
+## 1. Paleta Exata (1:1 com `openspec/contracts/design-tokens.json` e `src/index.css`)
 
-Implemente `AppSemanticColors extends ThemeExtension<AppSemanticColors>` em `core/theme/app_semantic_colors.dart` e acesse via `Theme.of(context).extension<AppSemanticColors>()!`.
+### Obsidian Escuro (`dark` — Padrão)
+- `canvas` / `bg`: `#120E20` (fundo profundo ameixa-obsidiana — NUNCA cinza puro ou azul GitHub)
+- `surface`: `#161126` (Sidebar desktop, Header superior e Barra inferior mobile)
+- `card`: `#1B152E` (Cards de KPI, `CntSectionCard`, inputs e botões secundários)
+- `elevated`: `#241C3B` (Segmented control track, hover de itens, tooltips, sub-blocos)
+- `primary`: `#9D7BFF` (CTA principal `+ Lançar`, indicador ativo, borda de foco)
+- `primaryHover`: `#AE90FF`
+- `primarySoft`: `rgba(157, 123, 255, 0.14)` (fundo do item ativo na sidebar e botões toggle ativos)
+- `onPrimary`: `#120E20` (ou `#FFFFFF` em botões primários pequenos semibold, conforme o web)
+- `accent`: `#C4B5FD` (ícones ativos na sidebar/bottom bar, links de ação, DY)
+- `info`: `#38BDF8` | `infoSoft`: `rgba(56, 189, 248, 0.13)`
+- `positive`: `#34D399` | `positiveSoft`: `rgba(52, 211, 153, 0.12)`
+- `negative`: `#FB7185` | `negativeSoft`: `rgba(251, 113, 133, 0.12)`
+- `warning`: `#FBBF24` | `warningSoft`: `rgba(251, 191, 36, 0.12)`
+- `textPrimary`: `#F7F5FF`
+- `textSecondary`: `#A99FC4`
+- `borderSubtle`: `rgba(255, 255, 255, 0.07)` (borda 1px de TODOS os cards, header, sidebar e divisores)
+- `borderStrong`: `rgba(255, 255, 255, 0.18)` (hover de botões/cards, borda de drawers/modais)
 
-## 2. Tipografia Financeira & Alinhamento Tabular
+### Editorial Claro (`light`)
+- `canvas` / `bg`: `#F6F5FA`
+- `surface` / `card`: `#FFFFFF`
+- `elevated`: `#F2EFFA`
+- `primary`: `#6335C9` | `primarySoft`: `rgba(99, 53, 201, 0.09)` | `accent`: `#5933A6`
+- `positive`: `#047857` | `negative`: `#BE123C` | `warning`: `#B45309` | `info`: `#0369A1`
+- `textPrimary`: `#141024` | `textSecondary`: `#5B5570`
+- `borderSubtle`: `rgba(20, 16, 36, 0.08)` | `borderStrong`: `rgba(20, 16, 36, 0.18)`
 
-- Fonte principal: `IBM Plex Sans`.
-- Fonte numérica / tickers / badges de data: `IBM Plex Mono`.
-- **Regra obrigatória:** Todo valor financeiro (`R$`, `US$`, `%`, cotas, preço médio, DY, P/L) DEVE usar:
-  ```dart
-  TextStyle(
-    fontFamily: 'IBM Plex Mono',
-    fontFeatures: const [FontFeature.tabularFigures()],
-  )
-  ```
-- Nunca usar cor literal (`Colors.green`, `Colors.red`, `Color(0xFF...)`) diretamente em features — use sempre `AppSemanticColors` ou `Theme.of(context).colorScheme`.
+### Cores de Classes de Ativos & Gráficos (Obrigatórias para Paridade)
+- `Ações BR`: `#9D7BFF` | `FIIs`: `#38BDF8` | `Stocks EUA`: `#34D399`
+- `Tesouro`: `#FBBF24` | `Renda Fixa`: `#818CF8` | `Previdência / Outros`: `#F472B6`
+- Linha de Patrimônio no gráfico principal: `#A78BFA` com gradiente vertical `#8B5CF6` (32% -> 2%)
+- BrandMark gradiente: `#8B5CF6` -> `#5B21B6` (rounded `9px`, montanha branca com ponto `#E9D5FF` no pico)
 
-## 3. Privacidade Global (`PrivacyMaskText`)
+> **Código pronto de referência:** Copie/adapte `openspec/antigravity/reference/cnt_design_system.dart` diretamente para `lib/core/theme/` e `lib/core/widgets/`.
 
-Crie um widget único `PrivacyMaskText` em `core/widgets/privacy_mask_text.dart`:
+---
+
+## 2. Neutralização Obrigatória do Material 3 Genérico
+
+Ao configurar `ThemeData` em Flutter, **SEMPRE** aplique estas regras para eliminar o "visual padrão Flutter":
+
+1. **Zero Elevation & Zero Surface Tint:**
+   - `CardThemeData(elevation: 0, surfaceTintColor: Colors.transparent, color: cnt.card, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18), side: BorderSide(color: cnt.borderSubtle, width: 1)))`
+   - `AppBarTheme(elevation: 0, scrolledUnderElevation: 0, surfaceTintColor: Colors.transparent, backgroundColor: cnt.surface)`
+   - `DialogThemeData(elevation: 0, surfaceTintColor: Colors.transparent, backgroundColor: cnt.card)`
+   - `BottomSheetThemeData(elevation: 0, surfaceTintColor: Colors.transparent, backgroundColor: cnt.card)`
+2. **NÃO usar `NavigationBar` ou `NavigationRail` padrão do Material 3:**
+   - Construa o `CntDesktopSidebar` (`252px` expandida / `76px` recolhida, `bg: cnt.surface`, borda direita `1px cnt.borderSubtle`) e o `CntMobileBottomBar` (`64px` + `SafeArea`, `bg: cnt.surface`, borda topo `1px cnt.borderSubtle`, 5 colunas iguais `Início`, `Ativos`, `Mercado`, `Explorar`, `Mais`, sem pílula Material em volta do ícone!).
+3. **Ícones Lucide Obrigatórios (`lucide_icons_flutter`):**
+   - Use `LucideIcons.*` (`layoutDashboard`, `layers`, `coins`, `shieldCheck`, `candlestickChart`, `newspaper`, `compass`, `flame`, `receiptText`, `search`, `refreshCw`, `eye`, `eyeOff`, `plus`, `settings`, `cloud`, `menu`) em vez de `Icons.*` do Material para manter o traço fino `1.75px` idêntico ao web.
+4. **Tipografia & Alinhamento Tabular:**
+   - Base global: `GoogleFonts.ibmPlexSansTextTheme(...)` com `letterSpacing: -0.015` nos títulos.
+   - Todo valor monetário, percentual, ticker, cota ou contador DEVE aplicar `fontFeatures: const [FontFeature.tabularFigures()]` (e `IBM Plex Mono` quando aplicável).
+5. **Proibido cores literais (`Colors.purple`, `Colors.green`, `Colors.grey`)** em widgets de features — consuma sempre `context.cnt` (`Theme.of(context).extension<CntColors>()!`).
+
+---
+
+## 3. Geometria Exata do Shell (Consulte `openspec/antigravity/VISUAL_BLUEPRINT.md`)
+
+| Breakpoint (`MediaQuery.sizeOf(context).width`) | Navegação | Header | Conteúdo Principal |
+| :--- | :--- | :--- | :--- |
+| `< 768px` (Mobile) | `CntMobileBottomBar` `64px` (5 abas: `Início`, `Ativos`, `Mercado`, `Explorar`, `Mais` -> BottomSheet `radius 24px`) | `56px` `cnt.surface`, `CntBrandMark(24)` + título `15px` + `[Buscar] [Olho] [+]` (`40x40`, `radius 10px`) | Padding `12px H`, `14px V`, cards empilhados |
+| `768px – 1199px` (Tablet) | `CntDesktopSidebar` recolhida (`76px`) com ícones + tooltips | `64px` `cnt.surface`, título `16px` + subtítulo `12px` + ações completas | Padding `24px H`, grid 2 colunas |
+| `>= 1200px` (Desktop / Wide Web) | `CntDesktopSidebar` expandida (`252px`, recolhível para `76px`) com 3 grupos (`Carteira`, `Mercado e Notícias`, `Planejamento`) e rodapé Perfil + Status Nuvem | `64px` `cnt.surface`, título + `· Grupo` + subtítulo + `[Buscar ativo ou seção... ⌘K] [Cotações] [Olho] [+ Lançar]` | Full-width fluido (sem caixa estreita centrada em `>1440px`), padding `24px` (`32px` xl / `40px` 2xl), grid 4 KPIs + 8/4 colunas |
+
+---
+
+## 4. Privacidade Inline (`CntMaskedValue`)
+
 - Escuta `PrivacyCubit` via `context.select`.
-- Quando oculto, substitui valores monetários/patrimoniais por `•••••` mantendo altura de linha estável (sem layout shift).
-- Percentuais de alocação e cotações públicas de mercado continuam visíveis (conforme `openspec/specs/shell-and-design-system/spec.md`).
-
-## 4. Breakpoints Responsivos (Android, iOS e Web desde a Onda 1)
-
-| Faixa de Largura (`MediaQuery.sizeOf(context).width`) | Classe | Navegação (`AppShell`) | Grid KPIs | Modais / Detalhes |
-| :--- | :--- | :--- | :--- | :--- |
-| `< 768px` | `Mobile` | `NavigationBar` inferior (5 itens principais + menu "Mais") + `AppBar` | 1–2 colunas (scroll vertical natural) | `showModalBottomSheet` com `isScrollControlled: true` |
-| `768px – 1199px` | `Tablet` | `NavigationRail` compacto (`72px`) | 2 colunas | `Dialog` centralizado (`maxWidth: 640`) |
-| `>= 1200px` | `Desktop` | Sidebar fixa (`240px`) com logo, abas e status sync | 4 colunas | `Dialog` largo (`maxWidth: 880`) ou painel lateral |
-| `> 1440px` | `Wide` | Sidebar fixa + conteúdo centralizado em `ConstrainedBox(maxWidth: 1440)` | 4 colunas | Mesmo do Desktop |
-
-## 5. Ergonomia Multiplataforma
-
-- **Web / Desktop:** Suporte completo a hover, cursor pointer, `Scrollbar` visível em tabelas horizontais e atalho `Esc` para fechar modais.
-- **Mobile (Android / iOS):** `SafeArea` respeitando notch/home indicator, alvos de toque mínimos de `44x44px`, pull-to-refresh (`RefreshIndicator`) para atualização de cotações e zero overflow em telas de `360px` de largura.
-- **Tabelas Financeiras:** Em `< 768px`, transforme linhas densas de ativos/extrato em cards empilhados legíveis em vez de forçar scroll horizontal minúsculo.
+- Mascara exclusivamente valores patrimoniais, quantidades, aportes, proventos e DARF com `R$ •••••` (sem layout shift).
+- Mantém 100% visíveis cotações de mercado, P/L, P/VP, DY, gráficos de retorno `%` e indicadores Focus.

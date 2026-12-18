@@ -1,0 +1,377 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Comprei no Topo — TradingView Lightweight Charts v5</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body, #chart {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #12151C;
+      font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      -webkit-tap-highlight-color: transparent;
+    }
+  </style>
+  <!-- Local bundled TradingView Lightweight Charts v5.4.0 (Apache-2.0) — zero CDN dependency -->
+  <script src="./lightweight-charts.standalone.production.js"></script>
+</head>
+<body>
+  <div id="chart"></div>
+  <script>
+    (function () {
+      let chart = null;
+      let resizeObserver = null;
+      let lastBarsByTime = new Map();
+
+      function postToFlutter(type, data) {
+        const msg = JSON.stringify({ type, data });
+        // 1. Mobile (webview_flutter JavaScriptChannel named "CntChartBridge")
+        if (window.CntChartBridge && typeof window.CntChartBridge.postMessage === 'function') {
+          window.CntChartBridge.postMessage(msg);
+          return;
+        }
+        // 2. Flutter Web (iframe -> parent window)
+        if (window.parent && window.parent !== window) {
+          window.parent.postMessage({ source: 'cnt_tv_chart', type, data }, '*');
+        }
+      }
+
+      function computeSma(bars, period) {
+        const out = [];
+        let sum = 0;
+        for (let i = 0; i < bars.length; i++) {
+          sum += bars[i].close;
+          if (i >= period) sum -= bars[i - period].close;
+          if (i >= period - 1) out.push({ time: bars[i].time, value: sum / period });
+        }
+        return out;
+      }
+
+      function computeEma(bars, period) {
+        if (bars.length < period) return [];
+        const k = 2 / (period + 1);
+        let ema = 0;
+        for (let i = 0; i < period; i++) ema += bars[i].close;
+        ema /= period;
+        const out = [{ time: bars[period - 1].time, value: ema }];
+        for (let i = period; i < bars.length; i++) {
+          ema = bars[i].close * k + ema * (1 - k);
+          out.push({ time: bars[i].time, value: ema });
+        }
+        return out;
+      }
+
+      function computeBollinger(bars, period, mult) {
+        const upper = [], middle = [], lower = [];
+        for (let i = period - 1; i < bars.length; i++) {
+          let sum = 0;
+          for (let j = i - period + 1; j <= i; j++) sum += bars[j].close;
+          const mean = sum / period;
+          let variance = 0;
+          for (let j = i - period + 1; j <= i; j++) {
+            const diff = bars[j].close - mean;
+            variance += diff * diff;
+          }
+          const std = Math.sqrt(variance / period);
+          const t = bars[i].time;
+          upper.push({ time: t, value: mean + mult * std });
+          middle.push({ time: t, value: mean });
+          lower.push({ time: t, value: mean - mult * std });
+        }
+        return { upper, middle, lower };
+      }
+
+      function computeRsi(bars, period) {
+        if (bars.length <= period) return [];
+        let gains = 0, losses = 0;
+        for (let i = 1; i <= period; i++) {
+          const diff = bars[i].close - bars[i - 1].close;
+          if (diff >= 0) gains += diff; else losses -= diff;
+        }
+        let avgGain = gains / period;
+        let avgLoss = losses / period;
+        const out = [];
+        const calc = (g, l) => (l === 0 ? 100 : 100 - 100 / (1 + g / l));
+        out.push({ time: bars[period].time, value: calc(avgGain, avgLoss) });
+        for (let i = period + 1; i < bars.length; i++) {
+          const diff = bars[i].close - bars[i - 1].close;
+          avgGain = (avgGain * (period - 1) + Math.max(0, diff)) / period;
+          avgLoss = (avgLoss * (period - 1) + Math.max(0, -diff)) / period;
+          out.push({ time: bars[i].time, value: calc(avgGain, avgLoss) });
+        }
+        return out;
+      }
+
+      function computeMacd(bars, fast, slow, sig) {
+        const emaFast = computeEma(bars, fast);
+        const emaSlow = computeEma(bars, slow);
+        const fastMap = new Map(emaFast.map((p) => [p.time, p.value]));
+        const macd = [];
+        for (const p of emaSlow) {
+          const f = fastMap.get(p.time);
+          if (f !== undefined) macd.push({ time: p.time, value: f - p.value });
+        }
+        if (macd.length < sig) return { macd: [], signal: [], histogram: [] };
+        const k = 2 / (sig + 1);
+        let s = 0;
+        for (let i = 0; i < sig; i++) s += macd[i].value;
+        s /= sig;
+        const signal = [{ time: macd[sig - 1].time, value: s }];
+        const histogram = [];
+        const pushHist = (t, diff) =>
+          histogram.push({
+            time: t,
+            value: diff,
+            color: diff >= 0 ? 'rgba(34, 197, 94, 0.55)' : 'rgba(239, 68, 68, 0.55)',
+          });
+        pushHist(macd[sig - 1].time, macd[sig - 1].value - s);
+        for (let i = sig; i < macd.length; i++) {
+          s = macd[i].value * k + s * (1 - k);
+          signal.push({ time: macd[i].time, value: s });
+          pushHist(macd[i].time, macd[i].value - s);
+        }
+        return { macd, signal, histogram };
+      }
+
+      function renderCntChart(payload) {
+        const host = document.getElementById('chart');
+        if (!host || !window.LightweightCharts) return;
+
+        const LWC = window.LightweightCharts;
+        const bars = Array.isArray(payload.bars) ? payload.bars : [];
+        const isDark = payload.theme !== 'light';
+        const chartStyle = payload.chartStyle || 'candlestick';
+        const indicators = payload.indicators || { volume: true, ema9: true, ema21: true, rsi: true };
+        const drawings = Array.isArray(payload.drawings) ? payload.drawings : [];
+        const isIntraday = Boolean(payload.isIntraday);
+
+        if (resizeObserver) {
+          resizeObserver.disconnect();
+          resizeObserver = null;
+        }
+        if (chart) {
+          chart.remove();
+          chart = null;
+        }
+        host.innerHTML = '';
+
+        const bg = isDark ? '#12151C' : '#FFFFFF';
+        const textCol = isDark ? '#9BA3B4' : '#475569';
+        const gridCol = isDark ? 'rgba(255, 255, 255, 0.055)' : 'rgba(15, 23, 42, 0.06)';
+        const borderCol = isDark ? 'rgba(255, 255, 255, 0.1)' : 'rgba(15, 23, 42, 0.12)';
+        const sepCol = isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(15, 23, 42, 0.12)';
+
+        document.body.style.background = bg;
+        host.style.background = bg;
+
+        if (bars.length === 0) return;
+
+        lastBarsByTime = new Map(bars.map((b) => [b.time, b]));
+
+        chart = LWC.createChart(host, {
+          width: host.clientWidth || window.innerWidth || 360,
+          height: host.clientHeight || window.innerHeight || 360,
+          layout: {
+            background: { type: LWC.ColorType.Solid, color: bg },
+            textColor: textCol,
+            fontFamily: 'IBM Plex Mono, ui-monospace, SFMono-Regular, Menlo, monospace',
+            fontSize: window.innerWidth < 640 ? 10 : 11,
+            panes: {
+              separatorColor: sepCol,
+              separatorHoverColor: '#8B5CF6',
+            },
+          },
+          grid: {
+            vertLines: { color: gridCol },
+            horzLines: { color: gridCol },
+          },
+          crosshair: {
+            mode: LWC.CrosshairMode.Normal,
+            vertLine: {
+              color: isDark ? 'rgba(167, 139, 250, 0.45)' : 'rgba(109, 40, 217, 0.4)',
+              width: 1,
+              style: LWC.LineStyle.Dashed,
+            },
+            horzLine: {
+              color: isDark ? 'rgba(167, 139, 250, 0.45)' : 'rgba(109, 40, 217, 0.4)',
+              width: 1,
+              style: LWC.LineStyle.Dashed,
+            },
+          },
+          rightPriceScale: {
+            borderColor: borderCol,
+            scaleMargins: {
+              top: 0.08,
+              bottom: indicators.volume ? 0.24 : 0.08,
+            },
+          },
+          timeScale: {
+            borderColor: borderCol,
+            timeVisible: isIntraday,
+            secondsVisible: false,
+          },
+        });
+
+        // 1. Primary Price Series (Pane 0) — Exact match with LiveMarketView.tsx
+        let mainSeries;
+        if (chartStyle === 'candlestick') {
+          mainSeries = chart.addSeries(LWC.CandlestickSeries, {
+            upColor: '#22C55E',
+            downColor: '#EF4444',
+            borderUpColor: '#22C55E',
+            borderDownColor: '#EF4444',
+            wickUpColor: '#22C55E',
+            wickDownColor: '#EF4444',
+          }, 0);
+          mainSeries.setData(bars.map((b) => ({
+            time: b.time, open: b.open, high: b.high, low: b.low, close: b.close,
+          })));
+        } else if (chartStyle === 'line') {
+          mainSeries = chart.addSeries(LWC.LineSeries, { color: '#8B5CF6', lineWidth: 2 }, 0);
+          mainSeries.setData(bars.map((b) => ({ time: b.time, value: b.close })));
+        } else {
+          mainSeries = chart.addSeries(LWC.AreaSeries, {
+            lineColor: '#8B5CF6',
+            topColor: 'rgba(139, 92, 246, 0.32)',
+            bottomColor: 'rgba(139, 92, 246, 0.02)',
+            lineWidth: 2,
+          }, 0);
+          mainSeries.setData(bars.map((b) => ({ time: b.time, value: b.close })));
+        }
+
+        // 2. Volume Histogram Overlay
+        if (indicators.volume) {
+          const vol = chart.addSeries(LWC.HistogramSeries, {
+            priceFormat: { type: 'volume' },
+            priceScaleId: 'vol',
+          }, 0);
+          chart.priceScale('vol').applyOptions({ scaleMargins: { top: 0.8, bottom: 0 } });
+          vol.setData(bars.map((b) => ({
+            time: b.time,
+            value: b.volume || 0,
+            color: b.close >= b.open ? 'rgba(34, 197, 94, 0.34)' : 'rgba(239, 68, 68, 0.34)',
+          })));
+        }
+
+        // 3. Overlays (EMA 9/21, SMA 50/200, Bollinger 20,2)
+        const addOverlay = (pts, color, lineStyle, lineWidth) => {
+          if (!pts.length) return;
+          const s = chart.addSeries(LWC.LineSeries, {
+            color,
+            lineWidth: lineWidth || 1,
+            lineStyle: lineStyle ?? LWC.LineStyle.Solid,
+            priceLineVisible: false,
+            lastValueVisible: false,
+            crosshairMarkerVisible: false,
+          }, 0);
+          s.setData(pts);
+        };
+
+        if (indicators.ema9) addOverlay(computeEma(bars, 9), '#38BDF8', LWC.LineStyle.Solid, 1);
+        if (indicators.ema21) addOverlay(computeEma(bars, 21), '#F59E0B', LWC.LineStyle.Solid, 1);
+        if (indicators.sma50) addOverlay(computeSma(bars, 50), '#A78BFA', LWC.LineStyle.Solid, 2);
+        if (indicators.sma200) addOverlay(computeSma(bars, 200), '#EC4899', LWC.LineStyle.Solid, 2);
+        if (indicators.bollinger) {
+          const bb = computeBollinger(bars, 20, 2);
+          addOverlay(bb.upper, 'rgba(99, 102, 241, 0.65)', LWC.LineStyle.Dashed, 1);
+          addOverlay(bb.middle, 'rgba(99, 102, 241, 0.45)', LWC.LineStyle.Dotted, 1);
+          addOverlay(bb.lower, 'rgba(99, 102, 241, 0.65)', LWC.LineStyle.Dashed, 1);
+        }
+
+        // 4. User Drawings (Horizontal Support/Resistance + Trendlines)
+        for (const d of drawings) {
+          if (d.kind === 'horizontal') {
+            mainSeries.createPriceLine({
+              price: d.price,
+              color: d.color || '#F59E0B',
+              lineWidth: 2,
+              lineStyle: LWC.LineStyle.Dashed,
+              axisLabelVisible: true,
+              title: d.label || '',
+            });
+          } else if (d.kind === 'trendline' && d.p1 && d.p2 && d.p1.time !== d.p2.time) {
+            const pts = d.p1.time < d.p2.time ? [d.p1, d.p2] : [d.p2, d.p1];
+            const t = chart.addSeries(LWC.LineSeries, {
+              color: d.color || '#38BDF8',
+              lineWidth: 2,
+              priceLineVisible: false,
+              lastValueVisible: false,
+            }, 0);
+            t.setData(pts.map((p) => ({ time: p.time, value: p.price })));
+          }
+        }
+
+        // 5. Sub-Panes: RSI (14) & MACD (12, 26, 9)
+        let nextPane = 1;
+        if (indicators.rsi) {
+          const rsiPts = computeRsi(bars, 14);
+          if (rsiPts.length) {
+            const rsiSeries = chart.addSeries(LWC.LineSeries, {
+              color: '#A78BFA',
+              lineWidth: 2,
+              priceLineVisible: false,
+            }, nextPane++);
+            rsiSeries.setData(rsiPts);
+            rsiSeries.createPriceLine({ price: 70, color: 'rgba(239, 68, 68, 0.45)', lineWidth: 1, lineStyle: LWC.LineStyle.Dashed, axisLabelVisible: true, title: '70' });
+            rsiSeries.createPriceLine({ price: 30, color: 'rgba(34, 197, 94, 0.45)', lineWidth: 1, lineStyle: LWC.LineStyle.Dashed, axisLabelVisible: true, title: '30' });
+          }
+        }
+        if (indicators.macd) {
+          const m = computeMacd(bars, 12, 26, 9);
+          if (m.macd.length) {
+            const paneIdx = nextPane++;
+            const hist = chart.addSeries(LWC.HistogramSeries, { priceLineVisible: false, lastValueVisible: false }, paneIdx);
+            hist.setData(m.histogram);
+            const ml = chart.addSeries(LWC.LineSeries, { color: '#38BDF8', lineWidth: 2, priceLineVisible: false }, paneIdx);
+            ml.setData(m.macd);
+            const sl = chart.addSeries(LWC.LineSeries, { color: '#F59E0B', lineWidth: 1, priceLineVisible: false }, paneIdx);
+            sl.setData(m.signal);
+          }
+        }
+
+        chart.timeScale().fitContent();
+
+        chart.subscribeCrosshairMove((param) => {
+          if (!param || !param.time) {
+            postToFlutter('hover', null);
+            return;
+          }
+          const bar = lastBarsByTime.get(param.time);
+          if (bar) postToFlutter('hover', bar);
+        });
+
+        chart.subscribeClick((param) => {
+          if (!param || !param.point || !param.time) return;
+          const price = mainSeries.coordinateToPrice(param.point.y);
+          if (price !== null && price !== undefined) {
+            postToFlutter('click', { time: param.time, price });
+          }
+        });
+
+        resizeObserver = new ResizeObserver((entries) => {
+          if (!chart || !entries.length) return;
+          const rect = entries[0].contentRect;
+          if (rect.width > 0 && rect.height > 0) {
+            chart.applyOptions({ width: Math.floor(rect.width), height: Math.floor(rect.height) });
+          }
+        });
+        resizeObserver.observe(host);
+      }
+
+      window.renderCntChart = renderCntChart;
+
+      // Support Flutter Web iframe postMessage commands
+      window.addEventListener('message', (event) => {
+        if (event.data && event.data.target === 'cnt_tv_chart' && event.data.action === 'render') {
+          renderCntChart(event.data.payload);
+        }
+      });
+
+      postToFlutter('ready', { version: '5.4.0' });
+    })();
+  </script>
+</body>
+</html>
