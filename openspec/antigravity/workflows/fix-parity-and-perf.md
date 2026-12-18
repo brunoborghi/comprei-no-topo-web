@@ -1,4 +1,5 @@
 ---
+title: Fix Visual, Functional Parity and 60 FPS Performance
 description: Corrige tipografia IBM Plex Sans tabular, performance 60 FPS (Web + Mobile), Mercado ao Vivo, tabelas full-width, modais/drawers e paridade funcional 1:1 em 5 ondas cirúrgicas (onda-1 a onda-5).
 ---
 
