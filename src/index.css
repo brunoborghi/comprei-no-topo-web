@@ -1,0 +1,190 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --cnt-canvas: #F6F5FA;
+  --cnt-bg: #F6F5FA;
+  --cnt-surface: #FFFFFF;
+  --cnt-card: #FFFFFF;
+  --cnt-elevated: #F2EFFA;
+  --cnt-sidebar: #141024;
+  --cnt-sidebar-elevated: #211A36;
+  --cnt-sidebar-text: #F7F5FF;
+  --cnt-sidebar-muted: #A99FC4;
+  --cnt-sidebar-border: rgba(255, 255, 255, 0.07);
+
+  --cnt-primary: #6335C9;
+  --cnt-primary-hover: #5328B5;
+  --cnt-primary-soft: rgba(99, 53, 201, 0.09);
+  --cnt-on-primary: #FFFFFF;
+  --cnt-accent: #5933A6;
+  --cnt-info: #0369A1;
+  --cnt-info-soft: rgba(3, 105, 161, 0.09);
+
+  --cnt-positive: #047857;
+  --cnt-positive-soft: rgba(4, 120, 87, 0.09);
+  --cnt-negative: #BE123C;
+  --cnt-negative-soft: rgba(190, 18, 60, 0.09);
+  --cnt-warning: #B45309;
+  --cnt-warning-soft: rgba(180, 83, 9, 0.10);
+
+  --cnt-text-primary: #141024;
+  --cnt-text-secondary: #5B5570;
+  --cnt-border-subtle: rgba(20, 16, 36, 0.08);
+  --cnt-border-strong: rgba(20, 16, 36, 0.18);
+
+  --cnt-heat-0: #F5F3FA;
+  --cnt-heat-1: #ECE4FC;
+  --cnt-heat-2: #DACAFB;
+  --cnt-heat-3: #B99CF5;
+  --cnt-heat-4: #8E63DE;
+  --cnt-heat-5: #6335C9;
+  --cnt-heat-1-text: #141024;
+  --cnt-heat-2-text: #141024;
+  --cnt-heat-3-text: #141024;
+  --cnt-heat-4-text: #FFFFFF;
+  --cnt-heat-5-text: #FFFFFF;
+}
+
+.dark {
+  --cnt-canvas: #120E20;
+  --cnt-bg: #120E20;
+  --cnt-surface: #161126;
+  --cnt-card: #1B152E;
+  --cnt-elevated: #241C3B;
+  --cnt-sidebar: #0E0B1A;
+  --cnt-sidebar-elevated: #1B152E;
+  --cnt-sidebar-text: #F7F5FF;
+  --cnt-sidebar-muted: #9E94BC;
+  --cnt-sidebar-border: rgba(255, 255, 255, 0.06);
+
+  --cnt-primary: #9D7BFF;
+  --cnt-primary-hover: #AE90FF;
+  --cnt-primary-soft: rgba(157, 123, 255, 0.14);
+  --cnt-on-primary: #120E20;
+  --cnt-accent: #C4B5FD;
+  --cnt-info: #38BDF8;
+  --cnt-info-soft: rgba(56, 189, 248, 0.13);
+
+  --cnt-positive: #34D399;
+  --cnt-positive-soft: rgba(52, 211, 153, 0.12);
+  --cnt-negative: #FB7185;
+  --cnt-negative-soft: rgba(251, 113, 133, 0.12);
+  --cnt-warning: #FBBF24;
+  --cnt-warning-soft: rgba(251, 191, 36, 0.12);
+
+  --cnt-text-primary: #F7F5FF;
+  --cnt-text-secondary: #A99FC4;
+  --cnt-border-subtle: rgba(255, 255, 255, 0.07);
+  --cnt-border-strong: rgba(255, 255, 255, 0.18);
+
+  --cnt-heat-0: #171227;
+  --cnt-heat-1: #2A2042;
+  --cnt-heat-2: #3E2D66;
+  --cnt-heat-3: #5D409B;
+  --cnt-heat-4: #7E55CE;
+  --cnt-heat-5: #B294FF;
+  --cnt-heat-1-text: #F7F5FF;
+  --cnt-heat-2-text: #F7F5FF;
+  --cnt-heat-3-text: #F7F5FF;
+  --cnt-heat-4-text: #FFFFFF;
+  --cnt-heat-5-text: #120E20;
+}
+
+@layer base {
+  html,
+  body {
+    font-family: 'IBM Plex Sans', system-ui, -apple-system, sans-serif;
+    background-color: var(--cnt-canvas);
+    color: var(--cnt-text-primary);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  *:focus-visible {
+    outline: 2px solid var(--cnt-primary);
+    outline-offset: 2px;
+  }
+}
+
+.tnum {
+  font-variant-numeric: tabular-nums;
+}
+
+.font-mono-num {
+  font-family: 'IBM Plex Mono', 'IBM Plex Sans', monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.cnt-nd-pattern {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent,
+    transparent 5px,
+    rgba(157, 123, 255, 0.12) 5px,
+    rgba(157, 123, 255, 0.12) 6.5px
+  );
+  border: 1px dashed var(--cnt-border-strong);
+}
+
+.cnt-scale-200 {
+  font-size: 165%;
+}
+
+.cnt-scale-200 .cnt-hero-amount {
+  font-size: clamp(1.75rem, 6vw, 2.75rem);
+  line-height: 1.15;
+}
+
+.cnt-hero-amount {
+  font-size: clamp(2rem, 3.6vw, 2.75rem);
+  line-height: 1.12;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.03em;
+}
+
+.cnt-page-title {
+  font-size: 1.375rem;
+  line-height: 1.75rem;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--cnt-border-strong);
+  border-radius: 9999px;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

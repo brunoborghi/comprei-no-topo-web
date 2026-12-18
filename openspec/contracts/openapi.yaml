@@ -1,0 +1,406 @@
+openapi: 3.1.0
+info:
+  title: Comprei no Topo — Shared Cloud Run Backend API
+  version: 2.3.0
+  description: >
+    API REST Express hospedada no Cloud Run e compartilhada 1:1 entre o protótipo Web
+    (AI Studio) e o app Flutter (Android, iOS e Web via Google Antigravity).
+    Concentra dados ao vivo de mercado (Yahoo/Brapi/RSS) e orquestração resiliente da
+    API Gemini (custo zero com circuit breaker de 7s e fallback automático).
+servers:
+  - url: https://your-cloud-run-service.run.app
+    description: Produção Cloud Run (substituir pela URL publicada)
+  - url: http://127.0.0.1:3000
+    description: Servidor local de desenvolvimento
+
+paths:
+  /api/health:
+    get:
+      operationId: getHealth
+      summary: Health-check do serviço Cloud Run
+      responses:
+        '200':
+          description: Serviço operacional
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, service, version, aiConfigured, timestamp]
+                properties:
+                  status: { type: string, example: ok }
+                  service: { type: string, example: comprei-no-topo-api }
+                  version: { type: string, example: 2.3.0 }
+                  aiConfigured: { type: boolean }
+                  timestamp: { type: string, format: date-time }
+
+  /api/market/quotes:
+    get:
+      operationId: getMarketQuotes
+      summary: Cotações ao vivo em lote (até 35 tickers)
+      parameters:
+        - name: tickers
+          in: query
+          required: true
+          description: Lista separada por vírgulas (ex. ITUB4,WEGE3,^BVSP,USDBRL=X,NVDA)
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Mapa de cotações por ticker
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  quotes:
+                    type: object
+                    additionalProperties:
+                      $ref: '#/components/schemas/LiveQuoteEntry'
+                  liveCount: { type: integer }
+                  requestedCount: { type: integer }
+                  fetchedAt: { type: string, format: date-time }
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /api/market/candles:
+    get:
+      operationId: getMarketCandles
+      summary: Velas OHLCV para gráfico Candlestick
+      parameters:
+        - name: symbol
+          in: query
+          required: true
+          schema: { type: string }
+        - name: range
+          in: query
+          schema:
+            type: string
+            enum: [1d, 5d, 1mo, 3mo, 6mo, 1y, 2y, 5y, ytd]
+            default: 6mo
+        - name: interval
+          in: query
+          schema:
+            type: string
+            enum: [1m, 2m, 5m, 15m, 30m, 60m, 1h, 1d, 1wk, 1mo]
+            default: 1d
+      responses:
+        '200':
+          description: Série histórica OHLCV
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CandleResponse'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '502':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /api/market/search:
+    get:
+      operationId: searchMarketSymbols
+      summary: Busca de símbolos de bolsa (B3 e Global)
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Lista deduplicada de até 8 símbolos
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MarketSearchItem'
+
+  /api/market/news:
+    get:
+      operationId: getMarketNews
+      summary: Feed real de notícias do mercado e dos ativos da carteira
+      parameters:
+        - name: tickers
+          in: query
+          required: false
+          description: Tickers da carteira separados por vírgula (até 8)
+          schema: { type: string }
+      responses:
+        '200':
+          description: Lista deduplicada de notícias ordenadas por data
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/NewsItem'
+                  cached: { type: boolean }
+                  fetchedAt: { type: string, format: date-time }
+
+  /api/ai/status:
+    get:
+      operationId: getAiStatus
+      summary: Status operacional da orquestração de IA (sem segredos)
+      responses:
+        '200':
+          description: Metadados dos modelos gratuitos, cooldown e cache
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  configured: { type: boolean }
+                  primaryModel: { type: string, example: gemini-4-hydrogen }
+                  fallbackModel: { type: string, example: gemini-3.5-flash-lite }
+                  primaryInCooldown: { type: boolean }
+                  tier: { type: string, example: free }
+                  cacheEntries: { type: integer }
+
+  /api/ai/analyze-asset:
+    post:
+      operationId: analyzeAssetWithAi
+      summary: Análise fundamentalista educacional com IA (cache 15m)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ticker, name]
+              properties:
+                ticker: { type: string }
+                name: { type: string }
+                assetClass: { type: string }
+                sector: { type: string }
+                price: { type: number }
+                currency: { type: string, enum: [BRL, USD] }
+                score: { type: number }
+                fundamentals: { type: object }
+                valuation: { type: object }
+                dreSummary: { type: array, items: { type: object } }
+                forceRefresh: { type: boolean }
+      responses:
+        '200':
+          description: Análise fundamentalista estruturada
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  analysis:
+                    $ref: '#/components/schemas/AiAssetAnalysisBody'
+                  generatedAt: { type: string, format: date-time }
+                  model: { type: string }
+                  usedFallback: { type: boolean }
+                  cached: { type: boolean }
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /api/ai/market-briefing:
+    post:
+      operationId: generateMarketBriefing
+      summary: Resumo diário inteligente do mercado + Focus + carteira (cache 10m)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                portfolioTickers: { type: array, items: { type: string } }
+                allocationSummary: { type: object }
+                headlines: { type: array, items: {} }
+                focus: { type: array, items: { type: object } }
+                indices: { type: object }
+                forceRefresh: { type: boolean }
+      responses:
+        '200':
+          description: Briefing diário estruturado
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  briefing:
+                    $ref: '#/components/schemas/AiMarketBriefing'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /api/ai/analyze-import:
+    post:
+      operationId: analyzeImportSchema
+      summary: Mapeamento inteligente de colunas para arquivos XLSX, CSV ou JSON
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [fileName, fileType, sheets]
+              properties:
+                fileName: { type: string }
+                fileType: { type: string, enum: [xlsx, csv, json] }
+                sheets:
+                  type: array
+                  maxItems: 8
+                  items:
+                    type: object
+                    required: [sheetName, headers, rowCount, sampleRows]
+                    properties:
+                      sheetName: { type: string }
+                      headers: { type: array, items: { type: string } }
+                      rowCount: { type: integer }
+                      sampleRows:
+                        type: array
+                        maxItems: 12
+                        items: { type: object }
+      responses:
+        '200':
+          description: Proposta de mapeamento de abas e colunas
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  proposal:
+                    $ref: '#/components/schemas/ImportAnalysisProposal'
+                  model: { type: string }
+                  usedFallback: { type: boolean }
+                  generatedAt: { type: string, format: date-time }
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/ErrorResponse'
+
+components:
+  responses:
+    ErrorResponse:
+      description: Erro estruturado em PT-BR
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error]
+            properties:
+              error: { type: string }
+
+  schemas:
+    LiveQuoteEntry:
+      type: object
+      required: [ticker, price, currency, source, updatedAt]
+      properties:
+        ticker: { type: string }
+        price: { type: number }
+        changePct: { type: [number, 'null'] }
+        currency: { type: string, enum: [BRL, USD] }
+        source: { type: string, enum: [yahoo, brapi] }
+        updatedAt: { type: string, format: date-time }
+
+    CandleBar:
+      type: object
+      required: [time, open, high, low, close, volume]
+      properties:
+        time: { type: integer }
+        open: { type: number }
+        high: { type: number }
+        low: { type: number }
+        close: { type: number }
+        volume: { type: number }
+
+    CandleResponse:
+      type: object
+      properties:
+        symbol: { type: string }
+        resolvedSymbol: { type: string }
+        name: { type: string }
+        exchange: { type: string }
+        currency: { type: string }
+        regularMarketPrice: { type: [number, 'null'] }
+        previousClose: { type: [number, 'null'] }
+        changePct: { type: [number, 'null'] }
+        dayHigh: { type: [number, 'null'] }
+        dayLow: { type: [number, 'null'] }
+        range: { type: string }
+        interval: { type: string }
+        isIntraday: { type: boolean }
+        bars:
+          type: array
+          items: { $ref: '#/components/schemas/CandleBar' }
+        fetchedAt: { type: string, format: date-time }
+
+    MarketSearchItem:
+      type: object
+      properties:
+        symbol: { type: string }
+        displayTicker: { type: string }
+        name: { type: string }
+        exchange: { type: string }
+        quoteType: { type: string }
+
+    NewsItem:
+      type: object
+      properties:
+        id: { type: string }
+        title: { type: string }
+        publisher: { type: string }
+        link: { type: string, format: uri }
+        publishedAt: { type: string, format: date-time }
+        category: { type: string, enum: [Carteira, Brasil / B3, Global / EUA, FIIs, Macro] }
+        relatedTickers: { type: array, items: { type: string } }
+        source: { type: string, enum: [yahoo, rss, local] }
+
+    AiAssetAnalysisBody:
+      type: object
+      required: [summary, strengths, risks, valuationRead, dividendRead, verdictLabel]
+      properties:
+        summary: { type: string }
+        strengths: { type: array, items: { type: string } }
+        risks: { type: array, items: { type: string } }
+        valuationRead: { type: string }
+        dividendRead: { type: string }
+        verdictLabel: { type: string }
+
+    AiMarketBriefing:
+      type: object
+      required: [headline, summary, sentiment, macroHighlights, portfolioImpact, watchToday, generatedAt, model]
+      properties:
+        headline: { type: string }
+        summary: { type: string }
+        sentiment: { type: string, enum: [Construtivo, Neutro, Cauteloso, Volátil] }
+        macroHighlights: { type: array, items: { type: string } }
+        portfolioImpact: { type: string }
+        watchToday: { type: array, items: { type: string } }
+        generatedAt: { type: string, format: date-time }
+        model: { type: string }
+        usedFallback: { type: boolean }
+        cached: { type: boolean }
+
+    ImportAnalysisProposal:
+      type: object
+      required: [detectedSource, summary, sheets]
+      properties:
+        detectedSource: { type: string }
+        summary: { type: string }
+        sheets:
+          type: array
+          items:
+            type: object
+            required: [sheetName, category, confidence, notes, currency, defaultAssetClass, defaultTransactionType, columnMap]
+            properties:
+              sheetName: { type: string }
+              category: { type: string, enum: [transactions, positions, dividends, custom_products, ignore] }
+              confidence: { type: string, enum: [alta, media, baixa] }
+              notes: { type: string }
+              currency: { type: string, enum: [BRL, USD] }
+              defaultAssetClass: { type: string }
+              defaultTransactionType: { type: string }
+              columnMap: { type: object }

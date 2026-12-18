@@ -1,0 +1,6 @@
+{
+  "name": "Comprei no Topo",
+  "description": "Protótipo interativo de gestão patrimonial offline-first com privacidade fail-closed, honestidade analítica e arquitetura adaptativa.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

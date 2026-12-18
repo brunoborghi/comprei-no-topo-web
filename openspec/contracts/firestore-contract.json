@@ -1,0 +1,162 @@
+{
+  "version": "1.0.0",
+  "firebase": {
+    "projectId": "manifest-camera-vlhpf",
+    "firestoreDatabaseId": "ai-studio-compreinotopo-d38a7977-39d6-49f9-a2bb-429b57ab36c8",
+    "authProviders": ["google.com"],
+    "flutterInitializationNote": "Use FirebaseFirestore.instanceFor(app: Firebase.app(), databaseId: firestoreDatabaseId) — NEVER default instance, because the provisioned database is a named Firestore database."
+  },
+  "securityInvariants": {
+    "ownerIsolation": "Every document MUST include ownerId == FirebaseAuth.instance.currentUser!.uid.",
+    "boundedReads": {
+      "assets": 150,
+      "transactions": 250,
+      "customProducts": 100,
+      "priceAlerts": 100
+    },
+    "docIdSanitization": "Regex [^a-zA-Z0-9_-] replaced with '_', max length 64.",
+    "timestamps": "Use FieldValue.serverTimestamp() on createdAt (preserve existing on update) and updatedAt."
+  },
+  "enums": {
+    "AssetClass": [
+      "Ações BR",
+      "FIIs",
+      "Stocks EUA",
+      "Tesouro",
+      "Renda Fixa",
+      "Previdência / Outros"
+    ],
+    "Currency": ["BRL", "USD"],
+    "FxCoverage": ["Confirmado", "Parcial", "N/D"],
+    "TransactionGroup": ["Negociação", "Fluxo externo", "Renda", "Custo"],
+    "TransactionType": [
+      "Compra",
+      "Venda",
+      "Aporte",
+      "Retirada",
+      "Dividendo",
+      "Rendimento",
+      "JCP",
+      "Taxa/Corretagem"
+    ],
+    "YieldCurveType": ["prefixado", "pct_cdi", "ipca_plus", "cdi_plus"],
+    "AlertRuleType": [
+      "below_price",
+      "above_price",
+      "below_bazin",
+      "below_graham",
+      "pvp_below"
+    ],
+    "ThemeMode": ["dark", "light"],
+    "DensityMode": ["confortavel", "compacta"]
+  },
+  "collections": {
+    "users": {
+      "path": "/users/{userId}",
+      "dartEntity": "UserProfileEntity",
+      "fields": {
+        "ownerId": { "dart": "String", "required": true, "maxLength": 128 },
+        "displayName": { "dart": "String", "required": true, "maxLength": 80 },
+        "email": { "dart": "String", "required": true, "maxLength": 160 },
+        "initials": { "dart": "String", "required": true, "maxLength": 4 },
+        "theme": { "dart": "String", "enum": "ThemeMode", "required": true },
+        "density": { "dart": "String", "enum": "DensityMode", "required": true },
+        "startMasked": { "dart": "bool", "required": true },
+        "classTargets": { "dart": "Map<String, double>", "required": false },
+        "cerradoNotes": { "dart": "Map<String, int>", "required": false },
+        "watchlistIds": { "dart": "List<String>", "required": false, "maxItems": 100 },
+        "compareTickers": { "dart": "List<String>", "required": false, "maxItems": 8 },
+        "createdAt": { "dart": "DateTime", "firestore": "Timestamp", "required": true },
+        "updatedAt": { "dart": "DateTime", "firestore": "Timestamp", "required": true }
+      }
+    },
+    "assets": {
+      "path": "/users/{userId}/assets/{assetId}",
+      "dartEntity": "PortfolioAssetEntity",
+      "fields": {
+        "ownerId": { "dart": "String", "required": true, "maxLength": 128 },
+        "ticker": { "dart": "String", "required": true, "maxLength": 24 },
+        "name": { "dart": "String", "required": true, "maxLength": 120 },
+        "assetClass": { "dart": "String", "enum": "AssetClass", "required": true },
+        "sector": { "dart": "String", "required": true, "maxLength": 80 },
+        "currency": { "dart": "String", "enum": "Currency", "required": true },
+        "quantity": { "dart": "double", "required": true },
+        "avgPrice": { "dart": "double", "required": true },
+        "currentPrice": { "dart": "double", "required": true },
+        "fxRate": { "dart": "double", "required": true },
+        "fxCoverage": { "dart": "String", "enum": "FxCoverage", "required": false },
+        "balanceBrl": { "dart": "double", "required": true },
+        "investedBrl": { "dart": "double", "required": true },
+        "priceChangePct": { "dart": "double", "required": false },
+        "personalReturnPct": { "dart": "double?", "required": false },
+        "personalReturnStatus": { "dart": "String", "required": false, "maxLength": 24 },
+        "weightPct": { "dart": "double", "required": false },
+        "targetPct": { "dart": "double", "required": false },
+        "dy12m": { "dart": "double?", "required": false },
+        "yoc12m": { "dart": "double?", "required": false },
+        "lastQuoteLabel": { "dart": "String", "required": false, "maxLength": 80 },
+        "brandBg": { "dart": "String", "required": false, "maxLength": 20 },
+        "brandFg": { "dart": "String", "required": false, "maxLength": 20 },
+        "brandCode": { "dart": "String", "required": false, "maxLength": 6 },
+        "sparkline": { "dart": "List<double>", "required": false, "maxItems": 30 },
+        "customProductId": { "dart": "String?", "required": false, "maxLength": 64 },
+        "yieldCurve": { "dart": "YieldCurveConfig?", "required": false },
+        "createdAt": { "dart": "DateTime", "firestore": "Timestamp", "required": true },
+        "updatedAt": { "dart": "DateTime", "firestore": "Timestamp", "required": true }
+      }
+    },
+    "transactions": {
+      "path": "/users/{userId}/transactions/{transactionId}",
+      "dartEntity": "PortfolioTransactionEntity",
+      "fields": {
+        "ownerId": { "dart": "String", "required": true, "maxLength": 128 },
+        "date": { "dart": "String", "format": "YYYY-MM-DD", "required": true, "maxLength": 10 },
+        "group": { "dart": "String", "enum": "TransactionGroup", "required": true },
+        "type": { "dart": "String", "enum": "TransactionType", "required": true },
+        "ticker": { "dart": "String?", "required": false, "maxLength": 24 },
+        "assetClass": { "dart": "String", "required": true, "maxLength": 32 },
+        "quantity": { "dart": "double?", "required": false },
+        "unitPrice": { "dart": "double?", "required": false },
+        "totalBrl": { "dart": "double", "required": true },
+        "feesBrl": { "dart": "double", "required": true },
+        "status": { "dart": "String", "required": true, "maxLength": 24 },
+        "notes": { "dart": "String", "required": true, "maxLength": 280 },
+        "customProductId": { "dart": "String?", "required": false, "maxLength": 64 },
+        "yieldCurve": { "dart": "YieldCurveConfig?", "required": false },
+        "createdAt": { "dart": "DateTime", "firestore": "Timestamp", "required": true },
+        "updatedAt": { "dart": "DateTime", "firestore": "Timestamp", "required": true }
+      }
+    },
+    "customProducts": {
+      "path": "/users/{userId}/customProducts/{productId}",
+      "dartEntity": "CustomProductEntity",
+      "fields": {
+        "ownerId": { "dart": "String", "required": true, "maxLength": 128 },
+        "code": { "dart": "String", "required": true, "maxLength": 24 },
+        "name": { "dart": "String", "required": true, "maxLength": 120 },
+        "category": { "dart": "String", "required": true, "maxLength": 48 },
+        "institution": { "dart": "String", "required": true, "maxLength": 80 },
+        "taxRegime": { "dart": "String", "required": false, "maxLength": 32 },
+        "curveType": { "dart": "String", "enum": "YieldCurveType", "required": true },
+        "rateValue": { "dart": "double", "min": 0, "max": 500, "required": true },
+        "notes": { "dart": "String", "required": false, "maxLength": 280 },
+        "createdAt": { "dart": "DateTime", "firestore": "Timestamp", "required": true },
+        "updatedAt": { "dart": "DateTime", "firestore": "Timestamp", "required": true }
+      }
+    },
+    "priceAlerts": {
+      "path": "/users/{userId}/priceAlerts/{alertId}",
+      "dartEntity": "PriceAlertEntity",
+      "fields": {
+        "ownerId": { "dart": "String", "required": true, "maxLength": 128 },
+        "ticker": { "dart": "String", "required": true, "maxLength": 24 },
+        "ruleType": { "dart": "String", "enum": "AlertRuleType", "required": true },
+        "targetValue": { "dart": "double", "required": true },
+        "note": { "dart": "String", "required": true, "maxLength": 200 },
+        "active": { "dart": "bool", "required": true },
+        "createdAt": { "dart": "DateTime", "firestore": "Timestamp", "required": true },
+        "updatedAt": { "dart": "DateTime", "firestore": "Timestamp", "required": true }
+      }
+    }
+  }
+}

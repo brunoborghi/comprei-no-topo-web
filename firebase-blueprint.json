@@ -1,0 +1,416 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user profile, portfolio preferences, allocation targets, and Cerrado notes isolated per authenticated user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "initials": {
+          "type": "string",
+          "maxLength": 4
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["dark", "light"],
+          "maxLength": 10
+        },
+        "density": {
+          "type": "string",
+          "enum": ["confortavel", "compacta"],
+          "maxLength": 20
+        },
+        "startMasked": {
+          "type": "boolean"
+        },
+        "classTargets": {
+          "type": "object"
+        },
+        "cerradoNotes": {
+          "type": "object"
+        },
+        "watchlistIds": {
+          "type": "array"
+        },
+        "compareTickers": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "displayName",
+        "email",
+        "initials",
+        "theme",
+        "density",
+        "startMasked",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PortfolioAsset": {
+      "title": "PortfolioAsset",
+      "description": "Individual portfolio asset position (stocks, FIIs, US equities, Tesouro, fixed income, or custom private pension / fixed-curve products).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ticker": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "assetClass": {
+          "type": "string",
+          "enum": ["Ações BR", "FIIs", "Stocks EUA", "Tesouro", "Renda Fixa", "Previdência / Outros"],
+          "maxLength": 32
+        },
+        "sector": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "currency": {
+          "type": "string",
+          "enum": ["BRL", "USD"],
+          "maxLength": 8
+        },
+        "quantity": {
+          "type": "number"
+        },
+        "avgPrice": {
+          "type": "number"
+        },
+        "currentPrice": {
+          "type": "number"
+        },
+        "fxRate": {
+          "type": "number"
+        },
+        "fxCoverage": {
+          "type": "string",
+          "enum": ["Confirmado", "Parcial", "N/D"],
+          "maxLength": 16
+        },
+        "balanceBrl": {
+          "type": "number"
+        },
+        "investedBrl": {
+          "type": "number"
+        },
+        "priceChangePct": {
+          "type": "number"
+        },
+        "personalReturnPct": {
+          "type": "number"
+        },
+        "personalReturnStatus": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "weightPct": {
+          "type": "number"
+        },
+        "targetPct": {
+          "type": "number"
+        },
+        "dy12m": {
+          "type": "number"
+        },
+        "yoc12m": {
+          "type": "number"
+        },
+        "lastQuoteLabel": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "brandBg": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "brandFg": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "brandCode": {
+          "type": "string",
+          "maxLength": 6
+        },
+        "sparkline": {
+          "type": "array"
+        },
+        "customProductId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "yieldCurve": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "ticker",
+        "name",
+        "assetClass",
+        "sector",
+        "currency",
+        "quantity",
+        "avgPrice",
+        "currentPrice",
+        "fxRate",
+        "balanceBrl",
+        "investedBrl",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PortfolioTransaction": {
+      "title": "PortfolioTransaction",
+      "description": "Financial transaction ledger entry including trades, external cash flows, income, costs, and annualized yield-curve contributions for private pension / custom products.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "group": {
+          "type": "string",
+          "enum": ["Negociação", "Fluxo externo", "Renda", "Custo"],
+          "maxLength": 24
+        },
+        "type": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "ticker": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "assetClass": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "quantity": {
+          "type": "number"
+        },
+        "unitPrice": {
+          "type": "number"
+        },
+        "totalBrl": {
+          "type": "number"
+        },
+        "feesBrl": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 280
+        },
+        "customProductId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "yieldCurve": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "date",
+        "group",
+        "type",
+        "assetClass",
+        "totalBrl",
+        "feesBrl",
+        "status",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CustomProduct": {
+      "title": "CustomProduct",
+      "description": "User-registered unmapped financial product (Private Pension PGBL/VGBL, custom CDB/LCI/LCA, funds) with default annualized yield curve.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "code": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "category": {
+          "type": "string",
+          "maxLength": 48
+        },
+        "institution": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "taxRegime": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "curveType": {
+          "type": "string",
+          "enum": ["prefixado", "pct_cdi", "ipca_plus", "cdi_plus"],
+          "maxLength": 20
+        },
+        "rateValue": {
+          "type": "number"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 280
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "code",
+        "name",
+        "category",
+        "institution",
+        "curveType",
+        "rateValue",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PriceAlert": {
+      "title": "PriceAlert",
+      "description": "User price or valuation ceiling alert rule.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ticker": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "ruleType": {
+          "type": "string",
+          "enum": ["below_price", "above_price", "below_bazin", "below_graham", "pvp_below"],
+          "maxLength": 24
+        },
+        "targetValue": {
+          "type": "number"
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "ticker",
+        "ruleType",
+        "targetValue",
+        "note",
+        "active",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user settings, allocation targets, and Cerrado notes owned strictly by userId."
+    },
+    "/users/{userId}/assets/{assetId}": {
+      "schema": { "$ref": "#/entities/PortfolioAsset" },
+      "description": "User portfolio positions synchronized across Web and Flutter clients."
+    },
+    "/users/{userId}/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/PortfolioTransaction" },
+      "description": "User transaction ledger including custom yield-curve contributions."
+    },
+    "/users/{userId}/customProducts/{productId}": {
+      "schema": { "$ref": "#/entities/CustomProduct" },
+      "description": "User-registered custom financial products (Private Pension, custom fixed income, funds)."
+    },
+    "/users/{userId}/priceAlerts/{alertId}": {
+      "schema": { "$ref": "#/entities/PriceAlert" },
+      "description": "User price and valuation ceiling alerts."
+    }
+  }
+}

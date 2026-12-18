@@ -1,0 +1,137 @@
+{
+  "$schema": "https://compreinotopo.app/schemas/design-tokens.v1.json",
+  "version": "2.3.0",
+  "brand": {
+    "name": "Comprei no Topo",
+    "defaultTheme": "dark",
+    "themes": {
+      "dark": {
+        "label": "Obsidian Escuro",
+        "colors": {
+          "canvas": "#120E20",
+          "bg": "#120E20",
+          "surface": "#161126",
+          "card": "#1B152E",
+          "elevated": "#241C3B",
+          "sidebar": "#0E0B1A",
+          "sidebarElevated": "#1B152E",
+          "sidebarText": "#F7F5FF",
+          "sidebarMuted": "#9E94BC",
+          "sidebarBorder": "rgba(255, 255, 255, 0.06)",
+          "primary": "#9D7BFF",
+          "primaryHover": "#AE90FF",
+          "primarySoft": "rgba(157, 123, 255, 0.14)",
+          "onPrimary": "#120E20",
+          "accent": "#C4B5FD",
+          "info": "#38BDF8",
+          "infoSoft": "rgba(56, 189, 248, 0.13)",
+          "positive": "#34D399",
+          "positiveSoft": "rgba(52, 211, 153, 0.12)",
+          "negative": "#FB7185",
+          "negativeSoft": "rgba(251, 113, 133, 0.12)",
+          "warning": "#FBBF24",
+          "warningSoft": "rgba(251, 191, 36, 0.12)",
+          "textPrimary": "#F7F5FF",
+          "textSecondary": "#A99FC4",
+          "borderSubtle": "rgba(255, 255, 255, 0.07)",
+          "borderStrong": "rgba(255, 255, 255, 0.18)"
+        },
+        "heatmap": {
+          "heat0": "#171227",
+          "heat1": "#2A2042",
+          "heat2": "#3E2D66",
+          "heat3": "#5D409B",
+          "heat4": "#7E55CE",
+          "heat5": "#B294FF",
+          "heat1Text": "#F7F5FF",
+          "heat2Text": "#F7F5FF",
+          "heat3Text": "#F7F5FF",
+          "heat4Text": "#FFFFFF",
+          "heat5Text": "#120E20"
+        }
+      },
+      "light": {
+        "label": "Editorial Claro",
+        "colors": {
+          "canvas": "#F6F5FA",
+          "bg": "#F6F5FA",
+          "surface": "#FFFFFF",
+          "card": "#FFFFFF",
+          "elevated": "#F2EFFA",
+          "sidebar": "#141024",
+          "sidebarElevated": "#211A36",
+          "sidebarText": "#F7F5FF",
+          "sidebarMuted": "#A99FC4",
+          "sidebarBorder": "rgba(255, 255, 255, 0.07)",
+          "primary": "#6335C9",
+          "primaryHover": "#5328B5",
+          "primarySoft": "rgba(99, 53, 201, 0.09)",
+          "onPrimary": "#FFFFFF",
+          "accent": "#5933A6",
+          "info": "#0369A1",
+          "infoSoft": "rgba(3, 105, 161, 0.09)",
+          "positive": "#047857",
+          "positiveSoft": "rgba(4, 120, 87, 0.09)",
+          "negative": "#BE123C",
+          "negativeSoft": "rgba(190, 18, 60, 0.09)",
+          "warning": "#B45309",
+          "warningSoft": "rgba(180, 83, 9, 0.10)",
+          "textPrimary": "#141024",
+          "textSecondary": "#5B5570",
+          "borderSubtle": "rgba(20, 16, 36, 0.08)",
+          "borderStrong": "rgba(20, 16, 36, 0.18)"
+        },
+        "heatmap": {
+          "heat0": "#F5F3FA",
+          "heat1": "#ECE4FC",
+          "heat2": "#DACAFB",
+          "heat3": "#B99CF5",
+          "heat4": "#8E63DE",
+          "heat5": "#6335C9",
+          "heat1Text": "#141024",
+          "heat2Text": "#141024",
+          "heat3Text": "#141024",
+          "heat4Text": "#FFFFFF",
+          "heat5Text": "#FFFFFF"
+        }
+      }
+    }
+  },
+  "typography": {
+    "sansFamily": "IBM Plex Sans",
+    "monoFamily": "IBM Plex Mono",
+    "tabularNumbersRequired": true,
+    "scale": {
+      "heroAmount": { "minPx": 32, "maxPx": 44, "weight": 700, "lineHeight": 1.12, "letterSpacing": -0.03 },
+      "pageTitle": { "px": 22, "weight": 600, "lineHeight": 1.27, "letterSpacing": -0.015 },
+      "sectionTitle": { "px": 16, "weight": 600, "lineHeight": 1.35 },
+      "body": { "px": 14, "weight": 400, "lineHeight": 1.45 },
+      "label": { "px": 12, "weight": 500, "lineHeight": 1.35 },
+      "micro": { "px": 11, "weight": 500, "lineHeight": 1.3 }
+    }
+  },
+  "layout": {
+    "breakpoints": {
+      "mobileMaxPx": 767,
+      "tabletMinPx": 768,
+      "tabletMaxPx": 1199,
+      "desktopMinPx": 1200,
+      "wideDesktopMinPx": 1441
+    },
+    "touchTargetMinDp": 44,
+    "desktopTableRowHeightPx": { "comfortable": 44, "compact": 36 },
+    "radii": {
+      "sm": 8,
+      "md": 10,
+      "lg": 14,
+      "xl": 18,
+      "modal": 20
+    },
+    "spacingUnitPx": 4,
+    "rules": {
+      "singleElevationDepth": true,
+      "avoidPillBloat": true,
+      "fullWidthAbove1440": true
+    }
+  }
+}

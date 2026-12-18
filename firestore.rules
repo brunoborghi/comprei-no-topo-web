@@ -1,0 +1,322 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1: Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Hardened Global Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalNumber(data, field) {
+      return !(field in data) || data[field] == null || data[field] is number;
+    }
+
+    function isValidYieldCurve(curve) {
+      return curve == null || (
+        curve is map
+        && curve.keys().hasAll(['curveType', 'rateValue'])
+        && curve.keys().hasOnly(['curveType', 'rateValue', 'label'])
+        && curve.curveType is string
+        && curve.curveType in ['prefixado', 'pct_cdi', 'ipca_plus', 'cdi_plus']
+        && curve.rateValue is number
+        && curve.rateValue >= 0
+        && curve.rateValue <= 500
+        && isOptionalString(curve, 'label', 60)
+      );
+    }
+
+    // Validation Blueprints (Pillar 2)
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'displayName', 'email', 'initials', 'theme', 'density', 'startMasked', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'displayName', 'email', 'initials', 'theme', 'density', 'startMasked',
+          'classTargets', 'cerradoNotes', 'watchlistIds', 'compareTickers', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.initials is string && data.initials.size() >= 1 && data.initials.size() <= 4
+        && data.theme is string && data.theme in ['dark', 'light']
+        && data.density is string && data.density in ['confortavel', 'compacta']
+        && data.startMasked is bool
+        && (!('classTargets' in data) || data.classTargets is map)
+        && (!('cerradoNotes' in data) || data.cerradoNotes is map)
+        && (!('watchlistIds' in data) || (
+          data.watchlistIds is list && data.watchlistIds.size() <= 100
+          && (data.watchlistIds.size() == 0 || data.watchlistIds[0] is string)
+        ))
+        && (!('compareTickers' in data) || (
+          data.compareTickers is list && data.compareTickers.size() <= 8
+          && (data.compareTickers.size() == 0 || data.compareTickers[0] is string)
+        ))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAsset(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'ticker', 'name', 'assetClass', 'sector', 'currency',
+          'quantity', 'avgPrice', 'currentPrice', 'fxRate', 'balanceBrl', 'investedBrl',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'ticker', 'name', 'assetClass', 'sector', 'currency',
+          'quantity', 'avgPrice', 'currentPrice', 'fxRate', 'fxCoverage',
+          'balanceBrl', 'investedBrl', 'priceChangePct', 'personalReturnPct',
+          'personalReturnStatus', 'weightPct', 'targetPct', 'dy12m', 'yoc12m',
+          'lastQuoteLabel', 'brandBg', 'brandFg', 'brandCode', 'sparkline',
+          'customProductId', 'yieldCurve', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId
+        && data.ticker is string && data.ticker.size() >= 1 && data.ticker.size() <= 24
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.assetClass is string && data.assetClass in ['Ações BR', 'FIIs', 'Stocks EUA', 'Tesouro', 'Renda Fixa', 'Previdência / Outros']
+        && data.sector is string && data.sector.size() >= 1 && data.sector.size() <= 80
+        && data.currency is string && data.currency in ['BRL', 'USD']
+        && data.quantity is number && data.quantity >= 0
+        && data.avgPrice is number && data.avgPrice >= 0
+        && data.currentPrice is number && data.currentPrice >= 0
+        && data.fxRate is number && data.fxRate > 0
+        && data.balanceBrl is number && data.balanceBrl >= 0
+        && data.investedBrl is number && data.investedBrl >= 0
+        && isOptionalString(data, 'fxCoverage', 16)
+        && isOptionalNumber(data, 'priceChangePct')
+        && isOptionalNumber(data, 'personalReturnPct')
+        && isOptionalString(data, 'personalReturnStatus', 24)
+        && isOptionalNumber(data, 'weightPct')
+        && isOptionalNumber(data, 'targetPct')
+        && isOptionalNumber(data, 'dy12m')
+        && isOptionalNumber(data, 'yoc12m')
+        && isOptionalString(data, 'lastQuoteLabel', 80)
+        && isOptionalString(data, 'brandBg', 20)
+        && isOptionalString(data, 'brandFg', 20)
+        && isOptionalString(data, 'brandCode', 6)
+        && (!('sparkline' in data) || (
+          data.sparkline is list && data.sparkline.size() <= 30
+          && (data.sparkline.size() == 0 || data.sparkline[0] is number)
+        ))
+        && isOptionalString(data, 'customProductId', 64)
+        && (!('yieldCurve' in data) || isValidYieldCurve(data.yieldCurve))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTransaction(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'date', 'group', 'type', 'assetClass', 'totalBrl', 'feesBrl', 'status', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'date', 'group', 'type', 'ticker', 'assetClass',
+          'quantity', 'unitPrice', 'totalBrl', 'feesBrl', 'status', 'notes',
+          'customProductId', 'yieldCurve', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId
+        && data.date is string && data.date.size() == 10
+        && data.group is string && data.group in ['Negociação', 'Fluxo externo', 'Renda', 'Custo']
+        && data.type is string && data.type.size() >= 1 && data.type.size() <= 32
+        && isOptionalString(data, 'ticker', 24)
+        && data.assetClass is string && data.assetClass.size() >= 1 && data.assetClass.size() <= 32
+        && isOptionalNumber(data, 'quantity')
+        && isOptionalNumber(data, 'unitPrice')
+        && data.totalBrl is number && data.totalBrl >= 0
+        && data.feesBrl is number && data.feesBrl >= 0
+        && data.status is string && data.status.size() >= 1 && data.status.size() <= 24
+        && data.notes is string && data.notes.size() <= 280
+        && isOptionalString(data, 'customProductId', 64)
+        && (!('yieldCurve' in data) || isValidYieldCurve(data.yieldCurve))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCustomProduct(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'code', 'name', 'category', 'institution', 'curveType', 'rateValue', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'code', 'name', 'category', 'institution', 'taxRegime',
+          'curveType', 'rateValue', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId
+        && data.code is string && data.code.size() >= 2 && data.code.size() <= 24
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && data.category is string && data.category.size() >= 2 && data.category.size() <= 48
+        && data.institution is string && data.institution.size() >= 1 && data.institution.size() <= 80
+        && isOptionalString(data, 'taxRegime', 32)
+        && data.curveType is string && data.curveType in ['prefixado', 'pct_cdi', 'ipca_plus', 'cdi_plus']
+        && data.rateValue is number && data.rateValue >= 0 && data.rateValue <= 500
+        && isOptionalString(data, 'notes', 280)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPriceAlert(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'ticker', 'ruleType', 'targetValue', 'note', 'active', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'ticker', 'ruleType', 'targetValue', 'note', 'active', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId
+        && data.ticker is string && data.ticker.size() >= 1 && data.ticker.size() <= 24
+        && data.ruleType is string && data.ruleType in ['below_price', 'above_price', 'below_bazin', 'below_graham', 'pvp_below']
+        && data.targetValue is number && data.targetValue >= 0
+        && data.note is string && data.note.size() <= 200
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Master User Document (PII strictly isolated to Owner)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isVerifiedOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isVerifiedOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'email', 'initials', 'theme', 'density', 'startMasked',
+          'classTargets', 'cerradoNotes', 'watchlistIds', 'compareTickers', 'updatedAt'
+        ]);
+      allow delete: if isValidId(userId) && isVerifiedOwner(userId);
+
+      // Subcollection: Portfolio Assets
+      match /assets/{assetId} {
+        allow get: if isValidId(userId) && isValidId(assetId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(assetId)
+          && isVerifiedOwner(userId)
+          && isValidAsset(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && existsAfter(/databases/$(database)/documents/users/$(userId));
+        allow update: if isValidId(userId) && isValidId(assetId)
+          && isVerifiedOwner(userId)
+          && isValidAsset(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'ticker', 'name', 'assetClass', 'sector', 'currency',
+            'quantity', 'avgPrice', 'currentPrice', 'fxRate', 'fxCoverage',
+            'balanceBrl', 'investedBrl', 'priceChangePct', 'personalReturnPct',
+            'personalReturnStatus', 'weightPct', 'targetPct', 'dy12m', 'yoc12m',
+            'lastQuoteLabel', 'brandBg', 'brandFg', 'brandCode', 'sparkline',
+            'customProductId', 'yieldCurve', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(assetId) && isVerifiedOwner(userId);
+      }
+
+      // Subcollection: Transactions Ledger
+      match /transactions/{transactionId} {
+        allow get: if isValidId(userId) && isValidId(transactionId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(transactionId)
+          && isVerifiedOwner(userId)
+          && isValidTransaction(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && existsAfter(/databases/$(database)/documents/users/$(userId));
+        allow update: if isValidId(userId) && isValidId(transactionId)
+          && isVerifiedOwner(userId)
+          && isValidTransaction(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'date', 'group', 'type', 'ticker', 'assetClass',
+            'quantity', 'unitPrice', 'totalBrl', 'feesBrl', 'status', 'notes',
+            'customProductId', 'yieldCurve', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(transactionId) && isVerifiedOwner(userId);
+      }
+
+      // Subcollection: Custom Unmapped Financial Products (Previdência Privada, CDB custom, Fundos)
+      match /customProducts/{productId} {
+        allow get: if isValidId(userId) && isValidId(productId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(productId)
+          && isVerifiedOwner(userId)
+          && isValidCustomProduct(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && existsAfter(/databases/$(database)/documents/users/$(userId));
+        allow update: if isValidId(userId) && isValidId(productId)
+          && isVerifiedOwner(userId)
+          && isValidCustomProduct(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'code', 'name', 'category', 'institution', 'taxRegime',
+            'curveType', 'rateValue', 'notes', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(productId) && isVerifiedOwner(userId);
+      }
+
+      // Subcollection: Price Alerts
+      match /priceAlerts/{alertId} {
+        allow get: if isValidId(userId) && isValidId(alertId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(alertId)
+          && isVerifiedOwner(userId)
+          && isValidPriceAlert(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && existsAfter(/databases/$(database)/documents/users/$(userId));
+        allow update: if isValidId(userId) && isValidId(alertId)
+          && isVerifiedOwner(userId)
+          && isValidPriceAlert(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'ticker', 'ruleType', 'targetValue', 'note', 'active', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(alertId) && isVerifiedOwner(userId);
+      }
+    }
+  }
+}
