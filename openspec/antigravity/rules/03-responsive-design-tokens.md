@@ -1,86 +1,75 @@
 ---
 name: responsive-design-tokens
-description: Paridade visual 1:1 com o protótipo web Comprei no Topo (Obsidian Violet Dark & Editorial Light, zero Material 3 genérico, ícones Lucide, superfícies flat com borda 1px e responsividade Android/iOS/Web).
+description: Paridade visual 1:1 com o protótipo web Comprei no Topo (Obsidian Violet Dark & Editorial Light, tipografia IBM Plex Sans + tabularFigures em todos os números/KPIs, contraste AA, zero Material 3 genérico, ícones Lucide e responsividade Android/iOS/Web).
 ---
 
-# Regra 03 — Paridade Visual 1:1, Design Tokens e Responsividade
+# Regra 03 — Paridade Visual 1:1, Tipografia, Contraste e Responsividade
 
-> **ATENÇÃO CRÍTICA:** O app Flutter DEVE ser visualmente **praticamente idêntico** ao protótipo web do AI Studio. **NUNCA** deixe o app parecer um aplicativo Material Design 3 genérico (sem sombras pesadas, sem `surfaceTintColor`, sem pílulas gigantes de `NavigationBar`, sem `AppBar` padrão azul/roxo, sem `Icons.*` arredondados do Material).
+> **ATENÇÃO CRÍTICA:** O app Flutter DEVE ser visualmente **consistente e praticamente idêntico** ao protótipo web do AI Studio. **NUNCA** misture widgets Material 3 genéricos (`SegmentedButton`, `FilterChip`, `AlertDialog` estreito, `NavigationBar` com pílula) nem aplique fonte monospace (`IBM Plex Mono`) em KPIs, tabelas ou legendas.
 
 ---
 
-## 1. Paleta Exata (1:1 com `openspec/contracts/design-tokens.json` e `src/index.css`)
+## 1. Tipografia Unificada (REGRA INEGOCIÁVEL — CORREÇÃO DE CAUSA RAIZ)
+
+- **100% da interface usa `IBM Plex Sans`** — títulos, subtítulos, corpo, botões, legendas, badges, tabelas **E TODOS OS VALORES NUMÉRICOS / KPIs (`R$ 100.505,74`, `+13,46%`, `23a 8m`, `15,1%`)**!
+- Para alinhamento numérico em colunas e valores que atualizam ao vivo, aplique **`FontFeature.tabularFigures()` sobre `IBM Plex Sans`** (idêntico à classe `.tnum` do web).
+- **`IBM Plex Mono` é ESTRITAMENTE RESTRITA** a micro-atalhos de teclado (`⌘K`) e ao eixo técnico interno do TradingView. **PROIBIDO** usar `IBM Plex Mono` em cards KPI, valores monetários, legendas de gráficos ou tabelas!
+- **Performance Tipográfica:** Pré-compute todos os estilos em `CntTextStyles` (via `ThemeExtension` em `CntTheme`) uma única vez na inicialização. **PROIBIDO** chamar `GoogleFonts.ibmPlexSans(...)` ou `GoogleFonts.ibmPlexMono(...)` diretamente dentro de `Widget.build()`.
+
+---
+
+## 2. Paleta Exata & Contraste WCAG AA (1:1 com `design-tokens.json`)
 
 ### Obsidian Escuro (`dark` — Padrão)
-- `canvas` / `bg`: `#120E20` (fundo profundo ameixa-obsidiana — NUNCA cinza puro ou azul GitHub)
+- `canvas` / `bg`: `#120E20` (fundo profundo ameixa-obsidiana)
 - `surface`: `#161126` (Sidebar desktop, Header superior e Barra inferior mobile)
 - `card`: `#1B152E` (Cards de KPI, `CntSectionCard`, inputs e botões secundários)
 - `elevated`: `#241C3B` (Segmented control track, hover de itens, tooltips, sub-blocos)
-- `primary`: `#9D7BFF` (CTA principal `+ Lançar`, indicador ativo, borda de foco)
-- `primaryHover`: `#AE90FF`
+- `primary`: `#9D7BFF` (bordas ativas, indicadores, acentos sobre fundo escuro)
+- `primaryButtonBg`: `#7C3AED` + `primaryButtonFg`: `#FFFFFF` (**Contraste WCAG AA garantido em CTAs primários no Dark!** Evita texto branco sobre `#9D7BFF` claro)
 - `primarySoft`: `rgba(157, 123, 255, 0.14)` (fundo do item ativo na sidebar e botões toggle ativos)
-- `onPrimary`: `#120E20` (ou `#FFFFFF` em botões primários pequenos semibold, conforme o web)
 - `accent`: `#C4B5FD` (ícones ativos na sidebar/bottom bar, links de ação, DY)
-- `info`: `#38BDF8` | `infoSoft`: `rgba(56, 189, 248, 0.13)`
-- `positive`: `#34D399` | `positiveSoft`: `rgba(52, 211, 153, 0.12)`
-- `negative`: `#FB7185` | `negativeSoft`: `rgba(251, 113, 133, 0.12)`
-- `warning`: `#FBBF24` | `warningSoft`: `rgba(251, 191, 36, 0.12)`
-- `textPrimary`: `#F7F5FF`
-- `textSecondary`: `#A99FC4`
-- `borderSubtle`: `rgba(255, 255, 255, 0.07)` (borda 1px de TODOS os cards, header, sidebar e divisores)
-- `borderStrong`: `rgba(255, 255, 255, 0.18)` (hover de botões/cards, borda de drawers/modais)
+- `info`: `#38BDF8` | `positive`: `#34D399` | `negative`: `#FB7185` | `warning`: `#FBBF24`
+- `textPrimary`: `#F7F5FF` | `textSecondary`: `#A99FC4`
+- `borderSubtle`: `rgba(255, 255, 255, 0.07)` | `borderStrong`: `rgba(255, 255, 255, 0.18)`
 
 ### Editorial Claro (`light`)
-- `canvas` / `bg`: `#F6F5FA`
-- `surface` / `card`: `#FFFFFF`
-- `elevated`: `#F2EFFA`
-- `primary`: `#6335C9` | `primarySoft`: `rgba(99, 53, 201, 0.09)` | `accent`: `#5933A6`
+- `canvas` / `bg`: `#F6F5FA` | `surface` / `card`: `#FFFFFF` | `elevated`: `#F2EFFA`
+- `primary`: `#6335C9` | `primaryButtonBg`: `#6335C9` | `primaryButtonFg`: `#FFFFFF` | `accent`: `#5933A6`
 - `positive`: `#047857` | `negative`: `#BE123C` | `warning`: `#B45309` | `info`: `#0369A1`
 - `textPrimary`: `#141024` | `textSecondary`: `#5B5570`
 - `borderSubtle`: `rgba(20, 16, 36, 0.08)` | `borderStrong`: `rgba(20, 16, 36, 0.18)`
 
-### Cores de Classes de Ativos & Gráficos (Obrigatórias para Paridade)
+### Cores de Classes de Ativos & Gráficos
 - `Ações BR`: `#9D7BFF` | `FIIs`: `#38BDF8` | `Stocks EUA`: `#34D399`
 - `Tesouro`: `#FBBF24` | `Renda Fixa`: `#818CF8` | `Previdência / Outros`: `#F472B6`
-- Linha de Patrimônio no gráfico principal: `#A78BFA` com gradiente vertical `#8B5CF6` (32% -> 2%)
-- BrandMark gradiente: `#8B5CF6` -> `#5B21B6` (rounded `9px`, montanha branca com ponto `#E9D5FF` no pico)
-
-> **Código pronto de referência:** Copie/adapte `openspec/antigravity/reference/cnt_design_system.dart` diretamente para `lib/core/theme/` e `lib/core/widgets/`.
+- Linha de Patrimônio: `#A78BFA` + gradiente vertical `#8B5CF6` (`32% -> 2%`)
+- BrandMark gradiente: `#8B5CF6` -> `#5B21B6` (`radius: 9`, montanha branca + ponto `#E9D5FF`)
 
 ---
 
-## 2. Neutralização Obrigatória do Material 3 Genérico
+## 3. Consistência de Componentes (Zero Material 3 Genérico)
 
-Ao configurar `ThemeData` em Flutter, **SEMPRE** aplique estas regras para eliminar o "visual padrão Flutter":
-
-1. **Zero Elevation & Zero Surface Tint:**
-   - `CardThemeData(elevation: 0, surfaceTintColor: Colors.transparent, color: cnt.card, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18), side: BorderSide(color: cnt.borderSubtle, width: 1)))`
-   - `AppBarTheme(elevation: 0, scrolledUnderElevation: 0, surfaceTintColor: Colors.transparent, backgroundColor: cnt.surface)`
-   - `DialogThemeData(elevation: 0, surfaceTintColor: Colors.transparent, backgroundColor: cnt.card)`
-   - `BottomSheetThemeData(elevation: 0, surfaceTintColor: Colors.transparent, backgroundColor: cnt.card)`
-2. **NÃO usar `NavigationBar` ou `NavigationRail` padrão do Material 3:**
-   - Construa o `CntDesktopSidebar` (`252px` expandida / `76px` recolhida, `bg: cnt.surface`, borda direita `1px cnt.borderSubtle`) e o `CntMobileBottomBar` (`64px` + `SafeArea`, `bg: cnt.surface`, borda topo `1px cnt.borderSubtle`, 5 colunas iguais `Início`, `Ativos`, `Mercado`, `Explorar`, `Mais`, sem pílula Material em volta do ícone!).
-3. **Ícones Lucide Obrigatórios (`lucide_icons_flutter`):**
-   - Use `LucideIcons.*` (`layoutDashboard`, `layers`, `coins`, `shieldCheck`, `candlestickChart`, `newspaper`, `compass`, `flame`, `receiptText`, `search`, `refreshCw`, `eye`, `eyeOff`, `plus`, `settings`, `cloud`, `menu`) em vez de `Icons.*` do Material para manter o traço fino `1.75px` idêntico ao web.
-4. **Tipografia & Alinhamento Tabular:**
-   - Base global: `GoogleFonts.ibmPlexSansTextTheme(...)` com `letterSpacing: -0.015` nos títulos.
-   - Todo valor monetário, percentual, ticker, cota ou contador DEVE aplicar `fontFeatures: const [FontFeature.tabularFigures()]` (e `IBM Plex Mono` quando aplicável).
-5. **Proibido cores literais (`Colors.purple`, `Colors.green`, `Colors.grey`)** em widgets de features — consuma sempre `context.cnt` (`Theme.of(context).extension<CntColors>()!`).
+1. **Zero Elevation & Zero Surface Tint:** `elevation: 0` e `surfaceTintColor: Colors.transparent` em `AppBarTheme`, `CardThemeData`, `DialogThemeData` e `BottomSheetThemeData`.
+2. **Primitivos Únicos Obrigatórios (`openspec/antigravity/reference/cnt_design_system.dart`):**
+   - Cards de seção: `CntSectionCard` (`radius: 18`, borda `1px cnt.borderSubtle`).
+   - Cards KPI: `CntKpiCard` (`radius: 16`, padding `16px`, valor `22–24px w600 IBM Plex Sans tabular`).
+   - Botões CTA: `CntPrimaryButton` (`minHeight: 40`, `radius: 10`, `primaryButtonBg` + `primaryButtonFg`).
+   - Botões secundários/header: `CntSecondaryButton` (`minHeight: 40`, `radius: 10`, `cnt.card`, borda `1px cnt.borderSubtle`).
+   - Abas / toggles: `CntSegmentedTabs` (trilho `cnt.elevated`, aba ativa `cnt.card`) e `CntUnderlineTabs` — **PROIBIDO** usar `SegmentedButton` com checkmark ou `FilterChip` do Material 3.
+   - Drawers laterais (Conta/Ajustes, Detalhes de Ativo/Evento): `CntRightDrawer` (`460px` desktop/tablet à direita, BottomSheet `radius 24px` no mobile).
+   - Tabelas e listas editoriais: **SEMPRE alinhadas à esquerda em largura total (`double.infinity`)** com colunas `Expanded(flex: ...)` no desktop e cards empilhados no mobile — **PROIBIDO** centralizar linhas de tabela ou notícias no meio da tela!
+3. **Ícones Lucide (`lucide_icons_flutter`):** obrigatório em todo o app (`strokeWidth: 1.75` inativo / `2.0` ativo). Proibido `Icons.*` arredondados do Material.
+4. **Proibido cores literais** (`Colors.purple`, `Colors.blue`, `Colors.grey`) — usar sempre `context.cnt` e `context.cntText`.
 
 ---
 
-## 3. Geometria Exata do Shell (Consulte `openspec/antigravity/VISUAL_BLUEPRINT.md`)
+## 4. Geometria Exata do Shell & Privacidade Inline
 
-| Breakpoint (`MediaQuery.sizeOf(context).width`) | Navegação | Header | Conteúdo Principal |
+| Breakpoint | Navegação | Header | Conteúdo Principal |
 | :--- | :--- | :--- | :--- |
-| `< 768px` (Mobile) | `CntMobileBottomBar` `64px` (5 abas: `Início`, `Ativos`, `Mercado`, `Explorar`, `Mais` -> BottomSheet `radius 24px`) | `56px` `cnt.surface`, `CntBrandMark(24)` + título `15px` + `[Buscar] [Olho] [+]` (`40x40`, `radius 10px`) | Padding `12px H`, `14px V`, cards empilhados |
-| `768px – 1199px` (Tablet) | `CntDesktopSidebar` recolhida (`76px`) com ícones + tooltips | `64px` `cnt.surface`, título `16px` + subtítulo `12px` + ações completas | Padding `24px H`, grid 2 colunas |
-| `>= 1200px` (Desktop / Wide Web) | `CntDesktopSidebar` expandida (`252px`, recolhível para `76px`) com 3 grupos (`Carteira`, `Mercado e Notícias`, `Planejamento`) e rodapé Perfil + Status Nuvem | `64px` `cnt.surface`, título + `· Grupo` + subtítulo + `[Buscar ativo ou seção... ⌘K] [Cotações] [Olho] [+ Lançar]` | Full-width fluido (sem caixa estreita centrada em `>1440px`), padding `24px` (`32px` xl / `40px` 2xl), grid 4 KPIs + 8/4 colunas |
+| `< 768px` (Mobile) | `CntMobileBottomBar` `64px` (5 abas flat: `Início`, `Ativos`, `Mercado`, `Explorar`, `Mais` -> BottomSheet `24px`) | `56px` `cnt.surface`, `CntBrandMark(24)` + título `15px` + `[Buscar] [Olho] [+]` | Padding `12px H`, `14px V`, cards empilhados |
+| `768px – 1199px` (Tablet) | `CntDesktopSidebar` recolhida (`76px`) | `64px` `cnt.surface`, título + subtítulo + ações | Padding `24px H`, grid 2 colunas |
+| `>= 1200px` (Desktop / Wide) | `CntDesktopSidebar` `252px` (recolhível `76px`), 3 grupos, rodapé Perfil + Nuvem | `64px` `cnt.surface`, título + `· Grupo` + subtítulo + `[Buscar... ⌘K] [Cotações] [Olho] [+ Lançar]` (sem duplicar barra de ações dentro da página!) | Full-width fluido (inclusive `>1440px`), padding `24–40px H` |
 
----
-
-## 4. Privacidade Inline (`CntMaskedValue`)
-
-- Escuta `PrivacyCubit` via `context.select`.
-- Mascara exclusivamente valores patrimoniais, quantidades, aportes, proventos e DARF com `R$ •••••` (sem layout shift).
-- Mantém 100% visíveis cotações de mercado, P/L, P/VP, DY, gráficos de retorno `%` e indicadores Focus.
+- `CntMaskedValue` mascara exclusivamente valores patrimoniais/pessoais (`R$ •••••`) mantendo cotações, P/L, P/VP, DY, gráficos `%` e Focus 100% visíveis.

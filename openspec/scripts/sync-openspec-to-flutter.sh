@@ -39,7 +39,7 @@ else
   echo "[OpenSpec Sync] Clonando openspec/ e referencia visual web de $SOURCE (branch: $BRANCH)..."
   TMP_DIR="$(mktemp -d)"
   git clone --depth 1 --filter=blob:none --sparse --branch "$BRANCH" "$SOURCE" "$TMP_DIR" >/dev/null
-  git -C "$TMP_DIR" sparse-checkout set openspec src/views src/components src/utils src/index.css src/data/syntheticData.ts >/dev/null
+  git -C "$TMP_DIR" sparse-checkout set openspec src >/dev/null
   REPO_ROOT="$TMP_DIR"
 fi
 

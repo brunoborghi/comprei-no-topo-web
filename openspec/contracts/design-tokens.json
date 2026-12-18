@@ -43,6 +43,8 @@
           "sidebarMuted": "#9E94BC",
           "sidebarBorder": "rgba(255, 255, 255, 0.06)",
           "primary": "#9D7BFF",
+          "primaryButtonBg": "#7C3AED",
+          "primaryButtonFg": "#FFFFFF",
           "primaryHover": "#AE90FF",
           "primarySoft": "rgba(157, 123, 255, 0.14)",
           "onPrimary": "#120E20",
@@ -124,6 +126,7 @@
   "typography": {
     "sansFamily": "IBM Plex Sans",
     "monoFamily": "IBM Plex Mono",
+    "monoUsagePolicy": "RESTRICTED: Use IBM Plex Mono ONLY for keyboard shortcut hints (⌘K) and TradingView internal chart axis. NEVER use IBM Plex Mono for KPIs, currency amounts, percentages, legends, or tables — ALL UI text and numbers MUST use IBM Plex Sans with FontFeature.tabularFigures() (.tnum).",
     "iconFamily": "Lucide (strokeWidth 1.75 inactive / 2.0 active)",
     "tabularNumbersRequired": true,
     "scale": {

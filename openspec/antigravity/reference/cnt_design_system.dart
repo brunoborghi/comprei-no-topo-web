@@ -1,8 +1,14 @@
 // Reference Design System for Comprei no Topo (Flutter Android, iOS & Web)
 // Source of truth: openspec/contracts/design-tokens.json + src/index.css + src/components/DesignSystem.tsx
 //
-// Usage: Copy/adapt into lib/core/theme/cnt_theme.dart and lib/core/widgets/cnt_primitives.dart.
-// Ensures 1:1 visual parity with the AI Studio web prototype and neutralizes generic Material 3 defaults.
+// KEY RULES ENFORCED HERE:
+// 1. Typography: 100% IBM Plex Sans + FontFeature.tabularFigures() for ALL numbers, KPIs, and tables.
+//    IBM Plex Mono is ONLY for ⌘K hints and TradingView internal axis.
+// 2. Performance: All TextStyles are pre-computed ONCE inside CntTextStyles (ThemeExtension).
+//    NEVER call GoogleFonts.*() inside Widget.build()!
+// 3. Contrast: Primary CTA uses #7C3AED + #FFFFFF in Dark (#6335C9 + #FFFFFF in Light) for WCAG AA.
+// 4. Unified Primitives: CntSectionCard, CntKpiCard, CntPrimaryButton, CntSecondaryButton,
+//    CntSegmentedTabs, CntRightDrawer (460px desktop / 24px bottom sheet mobile).
 
 import 'dart:ui';
 import 'package:flutter/material.dart';
@@ -17,6 +23,8 @@ class CntColors extends ThemeExtension<CntColors> {
     required this.elevated,
     required this.sidebar,
     required this.primary,
+    required this.primaryButtonBg,
+    required this.primaryButtonFg,
     required this.primaryHover,
     required this.primarySoft,
     required this.onPrimary,
@@ -42,6 +50,8 @@ class CntColors extends ThemeExtension<CntColors> {
   final Color elevated;
   final Color sidebar;
   final Color primary;
+  final Color primaryButtonBg;
+  final Color primaryButtonFg;
   final Color primaryHover;
   final Color primarySoft;
   final Color onPrimary;
@@ -60,7 +70,6 @@ class CntColors extends ThemeExtension<CntColors> {
   final Color borderStrong;
   final List<Color> heatLevels;
 
-  /// Asset class palette matching src/data/syntheticData.ts (CLASS_COLORS)
   static const Map<String, Color> assetClassColors = {
     'Ações BR': Color(0xFF9D7BFF),
     'FIIs': Color(0xFF38BDF8),
@@ -70,7 +79,6 @@ class CntColors extends ThemeExtension<CntColors> {
     'Previdência / Outros': Color(0xFFF472B6),
   };
 
-  /// Chart benchmark palette matching src/views/PulsoView.tsx
   static const Color chartPortfolioLine = Color(0xFFA78BFA);
   static const Color chartPortfolioFill = Color(0xFF8B5CF6);
   static const Color benchmarkCdi = Color(0xFF38BDF8);
@@ -79,7 +87,6 @@ class CntColors extends ThemeExtension<CntColors> {
   static const Color benchmarkIfix = Color(0xFFF472B6);
   static const Color benchmarkSp500 = Color(0xFF818CF8);
 
-  /// Obsidian Dark — Default Theme (1:1 with .dark in src/index.css)
   static const CntColors dark = CntColors(
     canvas: Color(0xFF120E20),
     surface: Color(0xFF161126),
@@ -87,8 +94,10 @@ class CntColors extends ThemeExtension<CntColors> {
     elevated: Color(0xFF241C3B),
     sidebar: Color(0xFF0E0B1A),
     primary: Color(0xFF9D7BFF),
+    primaryButtonBg: Color(0xFF7C3AED), // WCAG AA contrast with #FFFFFF
+    primaryButtonFg: Color(0xFFFFFFFF),
     primaryHover: Color(0xFFAE90FF),
-    primarySoft: Color(0x249D7BFF), // rgba(157,123,255,0.14)
+    primarySoft: Color(0x249D7BFF),
     onPrimary: Color(0xFF120E20),
     accent: Color(0xFFC4B5FD),
     info: Color(0xFF38BDF8),
@@ -101,8 +110,8 @@ class CntColors extends ThemeExtension<CntColors> {
     warningSoft: Color(0x1FFBBF24),
     textPrimary: Color(0xFFF7F5FF),
     textSecondary: Color(0xFFA99FC4),
-    borderSubtle: Color(0x12FFFFFF), // rgba(255,255,255,0.07)
-    borderStrong: Color(0x2EFFFFFF), // rgba(255,255,255,0.18)
+    borderSubtle: Color(0x12FFFFFF),
+    borderStrong: Color(0x2EFFFFFF),
     heatLevels: [
       Color(0xFF171227),
       Color(0xFF2A2042),
@@ -113,7 +122,6 @@ class CntColors extends ThemeExtension<CntColors> {
     ],
   );
 
-  /// Editorial Light (1:1 with :root in src/index.css)
   static const CntColors light = CntColors(
     canvas: Color(0xFFF6F5FA),
     surface: Color(0xFFFFFFFF),
@@ -121,8 +129,10 @@ class CntColors extends ThemeExtension<CntColors> {
     elevated: Color(0xFFF2EFFA),
     sidebar: Color(0xFF141024),
     primary: Color(0xFF6335C9),
+    primaryButtonBg: Color(0xFF6335C9),
+    primaryButtonFg: Color(0xFFFFFFFF),
     primaryHover: Color(0xFF5328B5),
-    primarySoft: Color(0x176335C9), // rgba(99,53,201,0.09)
+    primarySoft: Color(0x176335C9),
     onPrimary: Color(0xFFFFFFFF),
     accent: Color(0xFF5933A6),
     info: Color(0xFF0369A1),
@@ -135,8 +145,8 @@ class CntColors extends ThemeExtension<CntColors> {
     warningSoft: Color(0x1AB45309),
     textPrimary: Color(0xFF141024),
     textSecondary: Color(0xFF5B5570),
-    borderSubtle: Color(0x14141024), // rgba(20,16,36,0.08)
-    borderStrong: Color(0x2E141024), // rgba(20,16,36,0.18)
+    borderSubtle: Color(0x14141024),
+    borderStrong: Color(0x2E141024),
     heatLevels: [
       Color(0xFFF5F3FA),
       Color(0xFFECE4FC),
@@ -155,6 +165,8 @@ class CntColors extends ThemeExtension<CntColors> {
     Color? elevated,
     Color? sidebar,
     Color? primary,
+    Color? primaryButtonBg,
+    Color? primaryButtonFg,
     Color? primaryHover,
     Color? primarySoft,
     Color? onPrimary,
@@ -180,6 +192,8 @@ class CntColors extends ThemeExtension<CntColors> {
       elevated: elevated ?? this.elevated,
       sidebar: sidebar ?? this.sidebar,
       primary: primary ?? this.primary,
+      primaryButtonBg: primaryButtonBg ?? this.primaryButtonBg,
+      primaryButtonFg: primaryButtonFg ?? this.primaryButtonFg,
       primaryHover: primaryHover ?? this.primaryHover,
       primarySoft: primarySoft ?? this.primarySoft,
       onPrimary: onPrimary ?? this.onPrimary,
@@ -210,6 +224,8 @@ class CntColors extends ThemeExtension<CntColors> {
       elevated: Color.lerp(elevated, other.elevated, t)!,
       sidebar: Color.lerp(sidebar, other.sidebar, t)!,
       primary: Color.lerp(primary, other.primary, t)!,
+      primaryButtonBg: Color.lerp(primaryButtonBg, other.primaryButtonBg, t)!,
+      primaryButtonFg: Color.lerp(primaryButtonFg, other.primaryButtonFg, t)!,
       primaryHover: Color.lerp(primaryHover, other.primaryHover, t)!,
       primarySoft: Color.lerp(primarySoft, other.primarySoft, t)!,
       onPrimary: Color.lerp(onPrimary, other.onPrimary, t)!,
@@ -234,32 +250,147 @@ class CntColors extends ThemeExtension<CntColors> {
   }
 }
 
+/// Pre-computed Typography Extension (ZERO GoogleFonts calls inside Widget.build()!)
+/// Uses IBM Plex Sans + tabularFigures() for ALL KPIs, values, and tables — matching src/index.css (.tnum).
+@immutable
+class CntTextStyles extends ThemeExtension<CntTextStyles> {
+  const CntTextStyles({
+    required this.pageTitle,
+    required this.sectionTitle,
+    required this.kpiValue,
+    required this.kpiValueSm,
+    required this.body,
+    required this.bodySemiBold,
+    required this.tableValue,
+    required this.label,
+    required this.labelSemiBold,
+    required this.micro,
+    required this.kbdShortcut,
+  });
+
+  final TextStyle pageTitle;
+  final TextStyle sectionTitle;
+  final TextStyle kpiValue;
+  final TextStyle kpiValueSm;
+  final TextStyle body;
+  final TextStyle bodySemiBold;
+  final TextStyle tableValue;
+  final TextStyle label;
+  final TextStyle labelSemiBold;
+  final TextStyle micro;
+  final TextStyle kbdShortcut; // ONLY place using IBM Plex Mono
+
+  static const List<FontFeature> tabular = [FontFeature.tabularFigures()];
+
+  factory CntTextStyles.fromColors(CntColors c) {
+    final sans = GoogleFonts.ibmPlexSans().fontFamily;
+    final mono = GoogleFonts.ibmPlexMono().fontFamily;
+    return CntTextStyles(
+      pageTitle: TextStyle(
+        fontFamily: sans,
+        fontSize: 16,
+        fontWeight: FontWeight.w600,
+        letterSpacing: -0.25,
+        color: c.textPrimary,
+      ),
+      sectionTitle: TextStyle(
+        fontFamily: sans,
+        fontSize: 15,
+        fontWeight: FontWeight.w600,
+        letterSpacing: -0.2,
+        color: c.textPrimary,
+      ),
+      kpiValue: TextStyle(
+        fontFamily: sans,
+        fontSize: 24,
+        fontWeight: FontWeight.w600,
+        letterSpacing: -0.5,
+        fontFeatures: tabular,
+        color: c.textPrimary,
+      ),
+      kpiValueSm: TextStyle(
+        fontFamily: sans,
+        fontSize: 18,
+        fontWeight: FontWeight.w600,
+        letterSpacing: -0.3,
+        fontFeatures: tabular,
+        color: c.textPrimary,
+      ),
+      body: TextStyle(
+        fontFamily: sans,
+        fontSize: 14,
+        fontWeight: FontWeight.w400,
+        color: c.textPrimary,
+      ),
+      bodySemiBold: TextStyle(
+        fontFamily: sans,
+        fontSize: 13,
+        fontWeight: FontWeight.w600,
+        color: c.textPrimary,
+      ),
+      tableValue: TextStyle(
+        fontFamily: sans,
+        fontSize: 13,
+        fontWeight: FontWeight.w600,
+        fontFeatures: tabular,
+        color: c.textPrimary,
+      ),
+      label: TextStyle(
+        fontFamily: sans,
+        fontSize: 12,
+        fontWeight: FontWeight.w400,
+        color: c.textSecondary,
+      ),
+      labelSemiBold: TextStyle(
+        fontFamily: sans,
+        fontSize: 12,
+        fontWeight: FontWeight.w600,
+        fontFeatures: tabular,
+        color: c.textPrimary,
+      ),
+      micro: TextStyle(
+        fontFamily: sans,
+        fontSize: 11,
+        fontWeight: FontWeight.w500,
+        fontFeatures: tabular,
+        color: c.textSecondary,
+      ),
+      kbdShortcut: TextStyle(
+        fontFamily: mono,
+        fontSize: 10,
+        fontWeight: FontWeight.w500,
+        color: c.textSecondary,
+      ),
+    );
+  }
+
+  @override
+  CntTextStyles copyWith() => this;
+
+  @override
+  CntTextStyles lerp(ThemeExtension<CntTextStyles>? other, double t) =>
+      t < 0.5 ? this : (other as CntTextStyles? ?? this);
+}
+
 extension CntThemeContext on BuildContext {
   CntColors get cnt => Theme.of(this).extension<CntColors>() ?? CntColors.dark;
+  CntTextStyles get cntText =>
+      Theme.of(this).extension<CntTextStyles>() ??
+      CntTextStyles.fromColors(cnt);
 }
 
 class CntTheme {
   static const List<FontFeature> tabular = [FontFeature.tabularFigures()];
 
-  static TextStyle monoNum({
-    required Color color,
-    double fontSize = 14,
-    FontWeight fontWeight = FontWeight.w600,
-    double? letterSpacing,
-  }) {
-    return GoogleFonts.ibmPlexMono(
-      color: color,
-      fontSize: fontSize,
-      fontWeight: fontWeight,
-      letterSpacing: letterSpacing,
-      fontFeatures: tabular,
-    );
-  }
+  static ThemeData? _darkCache;
+  static ThemeData? _lightCache;
 
-  static ThemeData dark() => _build(Brightness.dark, CntColors.dark);
-  static ThemeData light() => _build(Brightness.light, CntColors.light);
+  /// Cached ThemeData instances — zero re-allocation on rebuilds
+  static ThemeData dark() => _darkCache ??= _build(Brightness.dark, CntColors.dark);
+  static ThemeData light() => _lightCache ??= _build(Brightness.light, CntColors.light);
 
   static ThemeData _build(Brightness brightness, CntColors c) {
+    final texts = CntTextStyles.fromColors(c);
     final baseText = GoogleFonts.ibmPlexSansTextTheme(
       brightness == Brightness.dark
           ? ThemeData.dark().textTheme
@@ -275,11 +406,10 @@ class CntTheme {
       scaffoldBackgroundColor: c.canvas,
       canvasColor: c.canvas,
       dividerColor: c.borderSubtle,
-      splashFactory: InkSparkle.splashFactory,
       colorScheme: ColorScheme(
         brightness: brightness,
-        primary: c.primary,
-        onPrimary: Colors.white,
+        primary: c.primaryButtonBg,
+        onPrimary: c.primaryButtonFg,
         secondary: c.accent,
         onSecondary: c.onPrimary,
         error: c.negative,
@@ -290,8 +420,7 @@ class CntTheme {
         outlineVariant: c.borderStrong,
       ),
       textTheme: baseText,
-      extensions: [c],
-      // Neutralize generic Material 3 elevation & surfaceTint washes
+      extensions: [c, texts],
       appBarTheme: AppBarTheme(
         elevation: 0,
         scrolledUnderElevation: 0,
@@ -331,7 +460,9 @@ class CntTheme {
         fillColor: c.card,
         isDense: true,
         contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        hintStyle: TextStyle(color: c.textSecondary, fontSize: 14),
+        hintStyle: texts.label,
+        labelStyle: texts.label,
+        floatingLabelBehavior: FloatingLabelBehavior.always,
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(10),
           borderSide: BorderSide(color: c.borderSubtle),
@@ -348,17 +479,12 @@ class CntTheme {
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           elevation: 0,
-          backgroundColor: c.primary,
-          foregroundColor: Colors.white,
+          backgroundColor: c.primaryButtonBg,
+          foregroundColor: c.primaryButtonFg,
           minimumSize: const Size(40, 40),
           padding: const EdgeInsets.symmetric(horizontal: 14),
-          textStyle: GoogleFonts.ibmPlexSans(
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-          ),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(10),
-          ),
+          textStyle: texts.labelSemiBold.copyWith(color: c.primaryButtonFg),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
@@ -369,13 +495,8 @@ class CntTheme {
           minimumSize: const Size(40, 40),
           padding: const EdgeInsets.symmetric(horizontal: 12),
           side: BorderSide(color: c.borderSubtle),
-          textStyle: GoogleFonts.ibmPlexSans(
-            fontSize: 12,
-            fontWeight: FontWeight.w500,
-          ),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(10),
-          ),
+          textStyle: texts.labelSemiBold,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
         ),
       ),
       sliderTheme: SliderThemeData(
@@ -401,10 +522,12 @@ class CntBrandMark extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      width: size,
-      height: size,
-      child: CustomPaint(painter: _CntBrandMarkPainter()),
+    return RepaintBoundary(
+      child: SizedBox(
+        width: size,
+        height: size,
+        child: CustomPaint(painter: _CntBrandMarkPainter()),
+      ),
     );
   }
 }
@@ -414,11 +537,7 @@ class _CntBrandMarkPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final sx = size.width / 32.0;
     final sy = size.height / 32.0;
-
-    final rect = RRect.fromRectAndRadius(
-      Offset.zero & size,
-      Radius.circular(9 * sx),
-    );
+    final rect = RRect.fromRectAndRadius(Offset.zero & size, Radius.circular(9 * sx));
     final bgPaint = Paint()
       ..shader = const LinearGradient(
         begin: Alignment.topLeft,
@@ -434,10 +553,7 @@ class _CntBrandMarkPainter extends CustomPainter {
       ..lineTo(21.5 * sx, 13.5 * sy)
       ..lineTo(25 * sx, 22.5 * sy)
       ..close();
-    canvas.drawPath(
-      fillPath,
-      Paint()..color = Colors.white.withValues(alpha: 0.18),
-    );
+    canvas.drawPath(fillPath, Paint()..color = Colors.white.withValues(alpha: 0.18));
 
     final strokePath = Path()
       ..moveTo(7 * sx, 22.5 * sy)
@@ -466,6 +582,148 @@ class _CntBrandMarkPainter extends CustomPainter {
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
+/// Unified Right-Side Drawer (460px on Desktop/Tablet, 24px BottomSheet on Mobile)
+/// Matches CntDetailOverlay & ControlSheet in src/components/DesignSystem.tsx & FluidOverlays.tsx
+Future<T?> showCntRightDrawer<T>({
+  required BuildContext context,
+  required String title,
+  String? subtitle,
+  required Widget body,
+  Widget? footer,
+}) {
+  final isMobile = MediaQuery.sizeOf(context).width < 768;
+  final c = context.cnt;
+  final t = context.cntText;
+
+  if (isMobile) {
+    return showModalBottomSheet<T>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: c.card,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * 0.88),
+          child: _DrawerChrome(title: title, subtitle: subtitle, body: body, footer: footer, showHandle: true),
+        ),
+      ),
+    );
+  }
+
+  return showGeneralDialog<T>(
+    context: context,
+    barrierDismissible: true,
+    barrierLabel: title,
+    barrierColor: Colors.black.withValues(alpha: 0.5),
+    transitionDuration: const Duration(milliseconds: 180),
+    pageBuilder: (ctx, _, __) => Align(
+      alignment: Alignment.centerRight,
+      child: Material(
+        color: c.card,
+        child: Container(
+          width: 460,
+          height: double.infinity,
+          decoration: BoxDecoration(
+            color: c.card,
+            border: Border(left: BorderSide(color: c.borderSubtle, width: 1)),
+          ),
+          child: _DrawerChrome(title: title, subtitle: subtitle, body: body, footer: footer, showHandle: false),
+        ),
+      ),
+    ),
+    transitionBuilder: (_, anim, __, child) => SlideTransition(
+      position: Tween<Offset>(begin: const Offset(1, 0), end: Offset.zero)
+          .animate(CurvedAnimation(parent: anim, curve: Curves.easeOutCubic)),
+      child: child,
+    ),
+  );
+}
+
+class _DrawerChrome extends StatelessWidget {
+  const _DrawerChrome({
+    required this.title,
+    this.subtitle,
+    required this.body,
+    this.footer,
+    required this.showHandle,
+  });
+
+  final String title;
+  final String? subtitle;
+  final Widget body;
+  final Widget? footer;
+  final bool showHandle;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cnt;
+    final t = context.cntText;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (showHandle)
+          Padding(
+            padding: const EdgeInsets.only(top: 10, bottom: 2),
+            child: Center(
+              child: Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: c.borderStrong,
+                  borderRadius: BorderRadius.circular(99),
+                ),
+              ),
+            ),
+          ),
+        Container(
+          padding: const EdgeInsets.fromLTRB(20, 16, 12, 16),
+          decoration: BoxDecoration(
+            border: Border(bottom: BorderSide(color: c.borderSubtle)),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title, style: t.pageTitle),
+                    if (subtitle != null) ...[
+                      const SizedBox(height: 2),
+                      Text(subtitle!, style: t.label),
+                    ],
+                  ],
+                ),
+              ),
+              IconButton(
+                onPressed: () => Navigator.of(context).pop(),
+                icon: Icon(Icons.close, size: 18, color: c.textSecondary),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(20),
+            child: body,
+          ),
+        ),
+        if (footer != null)
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: c.elevated.withValues(alpha: 0.6),
+              border: Border(top: BorderSide(color: c.borderSubtle)),
+            ),
+            child: footer,
+          ),
+      ],
+    );
+  }
+}
+
 /// Calm Premium Flat Bordered Surface Card (1:1 with CntSectionCard in DesignSystem.tsx)
 class CntSectionCard extends StatelessWidget {
   const CntSectionCard({
@@ -486,9 +744,11 @@ class CntSectionCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.cnt;
+    final t = context.cntText;
     final isMobile = MediaQuery.sizeOf(context).width < 640;
 
     return Container(
+      width: double.infinity,
       padding: padding ?? EdgeInsets.all(isMobile ? 16 : 24),
       decoration: BoxDecoration(
         color: c.card,
@@ -507,26 +767,10 @@ class CntSectionCard extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      if (title != null)
-                        Text(
-                          title!,
-                          style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w600,
-                            color: c.textPrimary,
-                            letterSpacing: -0.2,
-                          ),
-                        ),
+                      if (title != null) Text(title!, style: t.sectionTitle),
                       if (subtitle != null) ...[
                         const SizedBox(height: 2),
-                        Text(
-                          subtitle!,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: c.textSecondary,
-                            height: 1.4,
-                          ),
-                        ),
+                        Text(subtitle!, style: t.label),
                       ],
                     ],
                   ),
@@ -546,7 +790,7 @@ class CntSectionCard extends StatelessWidget {
   }
 }
 
-/// Segmented Control matching CntTabs(variant: 'segmented') in DesignSystem.tsx
+/// Segmented Control matching CntTabs(variant: 'segmented') in DesignSystem.tsx (ZERO Material checkmark pills!)
 class CntSegmentedTabs<T> extends StatelessWidget {
   const CntSegmentedTabs({
     super.key,
@@ -562,6 +806,7 @@ class CntSegmentedTabs<T> extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.cnt;
+    final t = context.cntText;
     return Container(
       padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
@@ -574,8 +819,7 @@ class CntSegmentedTabs<T> extends StatelessWidget {
           for (final item in items)
             GestureDetector(
               onTap: () => onChanged(item.id),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 140),
+              child: Container(
                 constraints: const BoxConstraints(minHeight: 34),
                 padding: const EdgeInsets.symmetric(horizontal: 12),
                 alignment: Alignment.center,
@@ -585,10 +829,7 @@ class CntSegmentedTabs<T> extends StatelessWidget {
                 ),
                 child: Text(
                   item.label,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    fontFeatures: CntTheme.tabular,
+                  style: t.labelSemiBold.copyWith(
                     color: item.id == selected ? c.textPrimary : c.textSecondary,
                   ),
                 ),
