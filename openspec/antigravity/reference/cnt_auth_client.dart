@@ -1,15 +1,14 @@
-// Referência oficial OpenSpec para o App Flutter (Repo B)
-// Camada de autenticação Bearer JWT + Allowlist Gate compatível com Node.js Preview e .NET 10 Cloud Run.
+// Referência oficial OpenSpec para o App Flutter (Repo B) — Equalizada com Dio (^5.11.1)
+// Camada de autenticação Bearer JWT + Allowlist Gate compatível com .NET 10 Cloud Run e Node.js Preview.
 //
-// Dependências esperadas no pubspec.yaml:
-//   firebase_auth, google_sign_in, http (ou dio)
+// Dependências usadas no pubspec.yaml real do Flutter:
+//   firebase_auth: ^7.2.0, google_sign_in: ^7.2.0, dio: ^5.11.1
 //
-// Build/Run apontando para o backend Node.js ou .NET 10:
-//   flutter run --dart-define=API_BASE_URL=https://sua-api-cloud-run.run.app
+// Build/Run apontando para o backend .NET 10 no Cloud Run:
+//   flutter run --dart-define=API_BASE_URL=https://comprei-no-topo-api-dotnet10-213953763714.us-west2.run.app
 
-import 'dart:convert';
+import 'package:dio/dio.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:http/http.dart' as http;
 
 enum CntAuthGateStatus {
   checking,
@@ -43,7 +42,7 @@ class CntAuthMe {
       email: (json['email'] ?? '').toString(),
       name: (json['name'] ?? 'Investidor').toString(),
       authProvider: (json['authProvider'] ?? 'firebase_oidc').toString(),
-      serverRuntime: (json['serverRuntime'] ?? 'unknown').toString(),
+      serverRuntime: (json['serverRuntime'] ?? 'dotnet-10').toString(),
       serverVersion: (json['serverVersion'] ?? '2.5.0').toString(),
       scalarUrl: (json['scalarUrl'] ?? '/scalar').toString(),
     );
@@ -64,26 +63,41 @@ class CntAuthVerificationResult {
   });
 }
 
-/// Cliente HTTP autenticado para todas as chamadas /api/* e carregamento protegido de logos.
+/// Cliente autenticado sobre Dio para todas as chamadas /api/* e logos protegidos.
 class CntApiAuthClient {
+  static const String defaultProductionApiUrl =
+      'https://comprei-no-topo-api-dotnet10-213953763714.us-west2.run.app';
+
   CntApiAuthClient({
     String? baseUrl,
     FirebaseAuth? firebaseAuth,
-    http.Client? httpClient,
+    Dio? dio,
     this.onForbidden,
   })  : baseUrl = (baseUrl ??
                 const String.fromEnvironment(
                   'API_BASE_URL',
-                  defaultValue: 'http://127.0.0.1:3000',
+                  defaultValue: defaultProductionApiUrl,
                 ))
             .replaceAll(RegExp(r'/+$'), ''),
-        _auth = firebaseAuth ?? FirebaseAuth.instance,
-        _http = httpClient ?? http.Client();
+        _auth = firebaseAuth ?? FirebaseAuth.instance {
+    _dio = dio ??
+        Dio(
+          BaseOptions(
+            baseUrl: this.baseUrl,
+            connectTimeout: const Duration(seconds: 12),
+            receiveTimeout: const Duration(seconds: 25),
+            headers: const {'Accept': 'application/json'},
+          ),
+        );
+    _dio.interceptors.add(createAuthInterceptor());
+  }
 
   final String baseUrl;
   final FirebaseAuth _auth;
-  final http.Client _http;
+  late final Dio _dio;
   final void Function(String? email, String message)? onForbidden;
+
+  Dio get dio => _dio;
 
   Future<String?> getBearerToken({bool forceRefresh = false}) async {
     final user = _auth.currentUser;
@@ -95,16 +109,61 @@ class CntApiAuthClient {
     }
   }
 
-  /// Cabeçalhos prontos para CachedNetworkImage / Image.network em /api/market/logo/:ticker
+  /// Cabeçalhos prontos para Image.network / SvgPicture.network em /api/market/logo/{ticker}
   Future<Map<String, String>> buildImageAuthHeaders() async {
     final token = await getBearerToken();
     if (token == null || token.isEmpty) return const {};
     return {'Authorization': 'Bearer $token'};
   }
 
-  Uri buildUri(String path, [Map<String, String>? queryParameters]) {
-    final normalized = path.startsWith('/') ? path : '/$path';
-    return Uri.parse('$baseUrl$normalized').replace(queryParameters: queryParameters);
+  /// Interceptor Dio para injetar Authorization: Bearer e tentar refresh 1x em 401.
+  Interceptor createAuthInterceptor() {
+    return InterceptorsWrapper(
+      onRequest: (options, handler) async {
+        final isPublicHealth = options.path == '/api/health';
+        if (!isPublicHealth) {
+          final token = await getBearerToken(forceRefresh: false);
+          if (token != null && token.isNotEmpty) {
+            options.headers['Authorization'] = 'Bearer $token';
+          }
+        }
+        handler.next(options);
+      },
+      onError: (err, handler) async {
+        final status = err.response?.statusCode;
+        final alreadyRetried = err.requestOptions.extra['_authRetried'] == true;
+
+        if (status == 401 && !alreadyRetried) {
+          final refreshed = await getBearerToken(forceRefresh: true);
+          if (refreshed != null && refreshed.isNotEmpty) {
+            final opts = err.requestOptions;
+            opts.extra['_authRetried'] = true;
+            opts.headers['Authorization'] = 'Bearer $refreshed';
+            try {
+              final retryRes = await _dio.fetch<dynamic>(opts);
+              return handler.resolve(retryRes);
+            } catch (_) {
+              // fallback to original error
+            }
+          }
+        }
+
+        if (status == 403) {
+          final data = err.response?.data;
+          if (data is Map<String, dynamic>) {
+            final code = data['code']?.toString();
+            if (code == 'EMAIL_NOT_ALLOWLISTED' || code == 'EMAIL_NOT_VERIFIED') {
+              onForbidden?.call(
+                data['email']?.toString() ?? _auth.currentUser?.email,
+                (data['error'] ?? 'Conta sem permissão de acesso.').toString(),
+              );
+            }
+          }
+        }
+
+        handler.next(err);
+      },
+    );
   }
 
   /// Valida sessão Google atual na allowlist do servidor via GET /api/auth/me
@@ -125,17 +184,15 @@ class CntApiAuthClient {
     }
 
     try {
-      final res = await _http.get(
-        buildUri('/api/auth/me'),
-        headers: {
-          'Authorization': 'Bearer $token',
-          'Accept': 'application/json',
-        },
+      final res = await _dio.get<Map<String, dynamic>>(
+        '/api/auth/me',
+        options: Options(
+          headers: {'Authorization': 'Bearer $token'},
+          validateStatus: (code) => code != null && code < 500,
+        ),
       );
 
-      final Map<String, dynamic> body = res.body.isNotEmpty
-          ? (jsonDecode(res.body) as Map<String, dynamic>)
-          : <String, dynamic>{};
+      final body = res.data ?? <String, dynamic>{};
 
       if (res.statusCode == 200) {
         return CntAuthVerificationResult(
@@ -163,76 +220,8 @@ class CntApiAuthClient {
     } catch (_) {
       return const CntAuthVerificationResult(
         status: CntAuthGateStatus.unauthenticated,
-        errorMessage: 'Falha de conexão com o backend de autenticação.',
+        errorMessage: 'Falha de conexão com o backend .NET 10.',
       );
     }
-  }
-
-  /// GET autenticado com retry automático de 1x em 401 (refresh de token)
-  Future<http.Response> get(String path, {Map<String, String>? query}) async {
-    return _sendWithRetry((token) {
-      return _http.get(
-        buildUri(path, query),
-        headers: {
-          'Authorization': 'Bearer $token',
-          'Accept': 'application/json',
-        },
-      );
-    });
-  }
-
-  /// POST JSON autenticado com retry automático de 1x em 401 (refresh de token)
-  Future<http.Response> postJson(String path, Map<String, dynamic> payload) async {
-    final encoded = jsonEncode(payload);
-    return _sendWithRetry((token) {
-      return _http.post(
-        buildUri(path),
-        headers: {
-          'Authorization': 'Bearer $token',
-          'Content-Type': 'application/json',
-          'Accept': 'application/json',
-        },
-        body: encoded,
-      );
-    });
-  }
-
-  Future<http.Response> _sendWithRetry(
-    Future<http.Response> Function(String token) requestFn,
-  ) async {
-    final token = await getBearerToken(forceRefresh: false);
-    if (token == null || token.isEmpty) {
-      return http.Response(
-        jsonEncode({'error': 'Sessão não autenticada.', 'code': 'UNAUTHENTICATED'}),
-        401,
-        headers: {'content-type': 'application/json'},
-      );
-    }
-
-    var res = await requestFn(token);
-
-    if (res.statusCode == 401) {
-      final refreshed = await getBearerToken(forceRefresh: true);
-      if (refreshed != null && refreshed.isNotEmpty && refreshed != token) {
-        res = await requestFn(refreshed);
-      }
-    }
-
-    if (res.statusCode == 403) {
-      try {
-        final body = jsonDecode(res.body) as Map<String, dynamic>;
-        final code = body['code']?.toString();
-        if (code == 'EMAIL_NOT_ALLOWLISTED' || code == 'EMAIL_NOT_VERIFIED') {
-          onForbidden?.call(
-            body['email']?.toString() ?? _auth.currentUser?.email,
-            (body['error'] ?? 'Conta sem permissão de acesso.').toString(),
-          );
-        }
-      } catch (_) {
-        // ignore non-json 403
-      }
-    }
-
-    return res;
   }
 }

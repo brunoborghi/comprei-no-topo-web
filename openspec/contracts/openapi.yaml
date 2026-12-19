@@ -8,10 +8,12 @@ info:
     Todas as rotas de mercado, logos e IA exigem autenticação via OAuth 2.0 PKCE
     ou Firebase Auth Bearer JWT com verificação obrigatória de e-mail na allowlist.
 servers:
-  - url: https://your-cloud-run-service.run.app
-    description: Produção Cloud Run (Node.js ou .NET 10)
+  - url: https://comprei-no-topo-api-dotnet10-213953763714.us-west2.run.app
+    description: Produção Cloud Run (.NET 10 Minimal APIs + Scalar)
+  - url: http://127.0.0.1:5080
+    description: Servidor local .NET 10
   - url: http://127.0.0.1:3000
-    description: Servidor local de desenvolvimento
+    description: Servidor local Node.js (AI Studio Preview)
 
 security:
   - oauth2Pkce: [market:read, portfolio:read, ai:analyze]
