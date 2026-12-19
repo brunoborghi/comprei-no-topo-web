@@ -374,7 +374,7 @@ public sealed partial class DadosDeMercadoService
                     return (false, "Arquivo excede o limite de 50 MB comprimidos.", null);
 
                 var isZip = rawBytes.Length >= 4 && rawBytes[0] == 0x50 && rawBytes[1] == 0x4B && rawBytes[2] == 0x03 && rawBytes[3] == 0x04;
-                var lines = isZip
+                IEnumerable<string> lines = isZip
                     ? ExtractLinesFromZip(rawBytes)
                     : Encoding.UTF8.GetString(rawBytes).Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
 
