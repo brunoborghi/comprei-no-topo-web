@@ -15,6 +15,7 @@ var builder = WebApplication.CreateBuilder(args);
 
 // Core services
 builder.Services.AddMemoryCache();
+builder.Services.AddHttpContextAccessor();
 
 var oauthService = new OAuthPkceService(builder.Configuration);
 builder.Services.AddSingleton(oauthService);
@@ -177,6 +178,25 @@ builder.Services.AddOpenApi("v1", options =>
 {
     options.AddDocumentTransformer((document, context, _) =>
     {
+        var httpContext = context.ApplicationServices.GetService<IHttpContextAccessor>()?.HttpContext;
+        var req = httpContext?.Request;
+        var scheme = "https";
+        if (req is not null)
+        {
+            if (req.Headers.TryGetValue("X-Forwarded-Proto", out var forwardedProto) &&
+                !string.IsNullOrWhiteSpace(forwardedProto))
+            {
+                scheme = forwardedProto.ToString().Split(',')[0].Trim();
+            }
+            else
+            {
+                scheme = req.Scheme;
+            }
+        }
+        var host = req is not null && req.Host.HasValue ? req.Host.Value : "localhost:5080";
+        var publicBaseUrl = $"{scheme}://{host}";
+
+        document.Servers = [new OpenApiServer { Url = publicBaseUrl }];
         document.Info = new OpenApiInfo
         {
             Title = "Comprei no Topo — .NET 10 Cloud Run API",
@@ -194,8 +214,8 @@ builder.Services.AddOpenApi("v1", options =>
             {
                 AuthorizationCode = new OpenApiOAuthFlow
                 {
-                    AuthorizationUrl = new Uri("/api/oauth/authorize", UriKind.Relative),
-                    TokenUrl = new Uri("/api/oauth/token", UriKind.Relative),
+                    AuthorizationUrl = new Uri($"{publicBaseUrl}/api/oauth/authorize", UriKind.Absolute),
+                    TokenUrl = new Uri($"{publicBaseUrl}/api/oauth/token", UriKind.Absolute),
                     Scopes = new Dictionary<string, string>
                     {
                         ["market:read"] = "Consultar cotações, velas, catálogo, eventos, logos e notícias",
