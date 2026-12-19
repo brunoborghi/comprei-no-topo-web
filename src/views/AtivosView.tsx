@@ -9,6 +9,7 @@ import {
   YAxis,
 } from 'recharts';
 import { apiFetch } from '../services/apiClient';
+import { CvmFinancialsPanel } from '../components/DadosDeMercadoHub';
 import {
   AlertCircle,
   ArrowLeft,
@@ -1026,7 +1027,7 @@ function SecurityRaioXPane({
         variant="underline"
         tabs={[
           { id: 'valuation', label: 'Valuation, Checklist & IA' },
-          { id: 'indicadores', label: fm ? 'Raio-X FII' : 'Múltiplos & DRE 5 Anos' },
+          { id: 'indicadores', label: fm ? 'Raio-X FII' : 'Múltiplos & CVM 10 Anos' },
           { id: 'proventos', label: 'Proventos & Extrato', count: transactions.length },
         ]}
       />
@@ -1503,6 +1504,9 @@ function SecurityRaioXPane({
                   </div>
                 </div>
               )}
+
+              {/* CVM 10-YEAR FINANCIAL STATEMENTS (DRE, BALANÇO, DFC & DOCS CVM) */}
+              <CvmFinancialsPanel ticker={security.ticker} />
             </>
           )}
         </div>

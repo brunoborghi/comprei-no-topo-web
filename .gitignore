@@ -6,3 +6,7 @@ coverage/
 *.log
 .env*
 !.env.example
+.data/
+backend-dotnet/bin/
+backend-dotnet/obj/
+

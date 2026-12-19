@@ -22,24 +22,32 @@ builder.Services.AddSingleton(oauthService);
 builder.Services.AddSingleton<MarketProxyService>();
 builder.Services.AddSingleton<NewsAndLogoService>();
 builder.Services.AddSingleton<GeminiAiService>();
+builder.Services.AddSingleton<DadosDeMercadoService>();
 
 // Upstream HTTP Clients
 builder.Services.AddHttpClient("MarketUpstream", client =>
 {
     client.Timeout = TimeSpan.FromSeconds(8);
-    client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (compatible; CompreiNoTopo-DotNet10/2.5)");
+    client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (compatible; CompreiNoTopo-DotNet10/2.6)");
 }).AddStandardResilienceHandler();
+
+builder.Services.AddHttpClient("DadosDeMercadoUpstream", client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(6);
+    client.DefaultRequestHeaders.UserAgent.ParseAdd("CompreiNoTopo-DotNet10/2.6");
+    client.DefaultRequestHeaders.Accept.ParseAdd("application/json");
+});
 
 builder.Services.AddHttpClient("LogoUpstream", client =>
 {
     client.Timeout = TimeSpan.FromSeconds(4);
-    client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (compatible; CompreiNoTopo-DotNet10/2.5)");
+    client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (compatible; CompreiNoTopo-DotNet10/2.6)");
 });
 
 builder.Services.AddHttpClient("GeminiUpstream", client =>
 {
     client.Timeout = TimeSpan.FromSeconds(30);
-    client.DefaultRequestHeaders.UserAgent.ParseAdd("CompreiNoTopo-DotNet10/2.5");
+    client.DefaultRequestHeaders.UserAgent.ParseAdd("CompreiNoTopo-DotNet10/2.6");
 });
 
 // Dual JWT Authentication: Firebase OIDC (RS256) + OAuth 2.0 PKCE Access Token (HS256)
@@ -144,7 +152,7 @@ builder.Services.AddCors(options =>
             return configured.Contains(uri.GetLeftPart(UriPartial.Authority), StringComparer.OrdinalIgnoreCase);
         })
         .WithMethods("GET", "POST", "OPTIONS")
-        .WithHeaders("Content-Type", "Authorization")
+        .WithHeaders("Content-Type", "Authorization", "X-File-Name", "X-Dataset-Type")
         .SetPreflightMaxAge(TimeSpan.FromHours(24));
     });
 });
@@ -200,8 +208,8 @@ builder.Services.AddOpenApi("v1", options =>
         document.Info = new OpenApiInfo
         {
             Title = "Comprei no Topo — .NET 10 Cloud Run API",
-            Version = "2.5.0",
-            Description = "API .NET 10 Minimal APIs com paridade 1:1 completa com openspec/contracts/openapi.yaml, protegida por OAuth 2.0 PKCE + Firebase Auth JWT e allowlist de e-mails."
+            Version = "2.6.0",
+            Description = "API .NET 10 Minimal APIs com paridade 1:1 completa com openspec/contracts/openapi.yaml, motor híbrido Dados de Mercado (CVM 10a, Focus, ETTJ, Tesouro, Fluxo B3 e Dumps semanais), protegida por OAuth 2.0 PKCE + Firebase Auth JWT."
         };
 
         document.Components ??= new OpenApiComponents();
@@ -300,16 +308,18 @@ app.MapGet("/.well-known/oauth-authorization-server", (HttpRequest req) =>
     });
 }).WithTags("Autenticação");
 
-app.MapGet("/api/health", (MarketProxyService market, GeminiAiService ai) => Results.Ok(new
+app.MapGet("/api/health", (MarketProxyService market, GeminiAiService ai, DadosDeMercadoService ddm) => Results.Ok(new
 {
     status = "ok",
     service = "comprei-no-topo-api-dotnet10",
-    version = "2.5.0",
+    version = "2.6.0",
     runtime = ".NET 10",
     authMode = "oauth2-pkce+firebase-oidc-allowlist",
     scalarUrl = "/scalar",
     aiConfigured = ai.IsConfigured,
     brapiTokenConfigured = market.IsBrapiTokenConfigured,
+    dadosDeMercadoConfigured = ddm.IsConfigured,
+    loadedDumpsCount = ddm.LoadedDumpsCount,
     timestamp = DateTimeOffset.UtcNow.ToString("O")
 })).WithTags("Sistema");
 
@@ -541,7 +551,7 @@ protectedApi.MapGet("/auth/me", (ClaimsPrincipal user) =>
         authProvider = provider,
         scopes = scopeRaw.Split(' ', StringSplitOptions.RemoveEmptyEntries),
         serverRuntime = "dotnet-10",
-        serverVersion = "2.5.0",
+        serverVersion = "2.6.0",
         scalarUrl = "/scalar"
     });
 }).WithTags("Autenticação");
@@ -678,6 +688,7 @@ protectedApi.MapGet("/market/events", async (
     string? tickers,
     string? range,
     MarketProxyService marketService,
+    DadosDeMercadoService ddm,
     CancellationToken ct) =>
 {
     var cleanRange = !string.IsNullOrWhiteSpace(range) &&
@@ -700,7 +711,16 @@ protectedApi.MapGet("/market/events", async (
     if (list.Length == 0)
         return Results.BadRequest(new { error = "Informe ao menos um ticker de bolsa válido." });
 
-    var tasks = list.Select(async t => (Ticker: t, Events: await marketService.GetCorporateEventsAsync(t, cleanRange, ct)));
+    var tasks = list.Select(async t =>
+    {
+        var remote = await marketService.GetCorporateEventsAsync(t, cleanRange, ct);
+        var dumpEvs = ddm.GetCorporateEventsForTicker(t);
+        if (dumpEvs.Count == 0) return (Ticker: t, Events: remote);
+        var merged = new Dictionary<string, ServerCorporateEvent>(StringComparer.OrdinalIgnoreCase);
+        foreach (var ev in remote) merged[$"{ev.Kind}:{ev.ExDate}"] = ev;
+        foreach (var dev in dumpEvs) merged[$"{dev.Kind}:{dev.ExDate}"] = dev;
+        return (Ticker: t, Events: merged.Values.OrderByDescending(e => e.ExDate, StringComparer.Ordinal).ToList());
+    });
     var settled = await Task.WhenAll(tasks);
 
     var eventsByTicker = new Dictionary<string, List<ServerCorporateEvent>>(StringComparer.OrdinalIgnoreCase);
@@ -718,9 +738,75 @@ protectedApi.MapGet("/market/events", async (
         totalEvents,
         range = cleanRange,
         brapiTokenConfigured = marketService.IsBrapiTokenConfigured,
+        dadosDeMercadoConfigured = ddm.IsConfigured,
+        loadedDumpsCount = ddm.LoadedDumpsCount,
         fetchedAt = DateTimeOffset.UtcNow.ToString("O")
     });
 }).WithTags("Mercado");
+
+// ---------------------------------------------------------------------------
+// Dados de Mercado Hybrid Engine (CVM 10y, Macro/Focus, ETTJ, Tesouro, Flow & Dumps)
+// ---------------------------------------------------------------------------
+
+protectedApi.MapGet("/market/macro", async (DadosDeMercadoService ddm, CancellationToken ct) =>
+    Results.Ok(await ddm.GetMacroAsync(ct)))
+    .WithTags("Dados de Mercado");
+
+protectedApi.MapGet("/market/treasury", async (DadosDeMercadoService ddm, CancellationToken ct) =>
+    Results.Ok(await ddm.GetTreasuryAsync(ct)))
+    .WithTags("Dados de Mercado");
+
+protectedApi.MapGet("/market/investor-flow", async (string? range, DadosDeMercadoService ddm, CancellationToken ct) =>
+    Results.Ok(await ddm.GetInvestorFlowAsync(range ?? "12m", ct)))
+    .WithTags("Dados de Mercado");
+
+protectedApi.MapGet("/market/financials/{ticker}", async (string ticker, DadosDeMercadoService ddm, CancellationToken ct) =>
+{
+    var clean = (ticker ?? string.Empty).Trim().ToUpperInvariant().Replace(".SA", "", StringComparison.OrdinalIgnoreCase);
+    if (!DadosDeMercadoService.IsValidB3Ticker(clean))
+        return Results.BadRequest(new { error = "Ticker B3 inválido para consulta CVM." });
+
+    var payload = await ddm.GetCvmFinancialsAsync(clean, ct);
+    if (payload is null)
+        return Results.NotFound(new { error = $"Demonstrativos CVM de 10 anos ainda não ingeridos para {clean}." });
+
+    return Results.Ok(payload);
+}).WithTags("Dados de Mercado");
+
+protectedApi.MapGet("/market/dumps/status", (DadosDeMercadoService ddm) =>
+    Results.Ok(ddm.GetDumpStatus()))
+    .WithTags("Dados de Mercado");
+
+protectedApi.MapPost("/market/dumps/ingest", async (HttpRequest req, DadosDeMercadoService ddm, CancellationToken ct) =>
+{
+    var contentType = (req.ContentType ?? string.Empty).ToLowerInvariant();
+    if (contentType.Contains("application/json"))
+    {
+        var body = await req.ReadFromJsonAsync<DumpIngestJsonRequest>(ct);
+        if (body is null)
+            return Results.BadRequest(new { error = "Payload JSON inválido." });
+
+        byte[]? bytes = null;
+        if (!string.IsNullOrWhiteSpace(body.ContentBase64))
+        {
+            try { bytes = Convert.FromBase64String(body.ContentBase64); }
+            catch { return Results.BadRequest(new { error = "Conteúdo Base64 inválido." }); }
+        }
+        var (ok, err, result) = ddm.IngestPayload(body.FileName ?? "dump.jsonl", body.DatasetType, bytes, body.Lines);
+        return ok ? Results.Ok(result) : Results.BadRequest(new { error = err });
+    }
+
+    // Raw binary stream (.jsonl.zip or .jsonl)
+    if (req.ContentLength is > 50L * 1024 * 1024)
+        return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+
+    using var ms = new MemoryStream();
+    await req.Body.CopyToAsync(ms, ct);
+    var fileName = req.Headers["X-File-Name"].FirstOrDefault() ?? "dump.jsonl.zip";
+    var datasetType = req.Headers["X-Dataset-Type"].FirstOrDefault();
+    var (binOk, binErr, binRes) = ddm.IngestPayload(fileName, datasetType, ms.ToArray(), null);
+    return binOk ? Results.Ok(binRes) : Results.BadRequest(new { error = binErr });
+}).WithTags("Dados de Mercado");
 
 // Market & Portfolio News Feed (GET /api/market/news?tickers=ITUB4,WEGE3,HGLG11)
 protectedApi.MapGet("/market/news", async (

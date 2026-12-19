@@ -42,8 +42,21 @@ import {
   CntSectionCard,
   CntTabs,
 } from '../components/DesignSystem';
+import {
+  DumpsIngestionCenter,
+  TreasuryAndFlowPanel,
+  YieldCurveAndRatesSection,
+} from '../components/DadosDeMercadoHub';
+import {
+  fetchMacroSnapshot,
+  formatMarketSourceLabel,
+  type InvestorFlowPayload,
+  type MacroSnapshotPayload,
+  type TreasurySnapshotPayload,
+} from '../services/marketIntelligenceApi';
+import type { TransactionType } from '../types';
 
-type MainTab = 'noticias' | 'focus' | 'calendario';
+type MainTab = 'noticias' | 'focus' | 'tesouro' | 'dumps' | 'calendario';
 type FocusIndicatorKey = 'IPCA' | 'Selic' | 'PIB' | 'Câmbio';
 
 function fmtFocusValue(row: FocusIndicator, value: number): string {
@@ -80,12 +93,14 @@ export function NoticiasFocusView({
   density,
   onOpenSecurity,
   onOpenLiveChart,
+  onOpenComposer,
 }: {
   assets: Asset[];
   viewportMode: ViewportMode;
   density: DensityMode;
   onOpenSecurity: (ticker: string) => void;
   onOpenLiveChart: (ticker: string) => void;
+  onOpenComposer?: (opts?: { ticker?: string; type?: TransactionType }) => void;
 }) {
   const isMobile = viewportMode === 'mobile';
   const [tab, setTab] = useState<MainTab>('noticias');
@@ -103,7 +118,12 @@ export function NoticiasFocusView({
   const [briefingLoading, setBriefingLoading] = useState(false);
   const [briefingError, setBriefingError] = useState<string | null>(null);
 
-  // Focus BCB state
+  // Live Macro & Focus BCB state
+  const [macroSnapshot, setMacroSnapshot] = useState<MacroSnapshotPayload | null>(null);
+  const [macroLoading, setMacroLoading] = useState(true);
+  const [macroError, setMacroError] = useState<string | null>(null);
+  const [treasuryCache, setTreasuryCache] = useState<TreasurySnapshotPayload | null>(null);
+  const [flowCache, setFlowCache] = useState<InvestorFlowPayload | null>(null);
   const [focusView, setFocusView] = useState<'semanal' | 'diaria'>('semanal');
   const [selectedFocusKey, setSelectedFocusKey] = useState<FocusIndicatorKey>('IPCA');
 
@@ -113,6 +133,39 @@ export function NoticiasFocusView({
   const [onlyWatchlist, setOnlyWatchlist] = useState(false);
   const [watchlist, setWatchlist] = useState<string[]>(['ITUB4', 'HGLG11', 'WEGE3', 'VOO']);
   const [activeEvent, setActiveEvent] = useState<EventItem | null>(null);
+
+  const loadMacro = useCallback(async () => {
+    setMacroLoading(true);
+    setMacroError(null);
+    try {
+      const data = await fetchMacroSnapshot();
+      setMacroSnapshot(data);
+    } catch (err) {
+      setMacroError(err instanceof Error ? err.message : 'Erro ao consultar dados macroeconômicos.');
+    } finally {
+      setMacroLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadMacro();
+  }, [loadMacro]);
+
+  const effectiveFocusIndicators = useMemo<FocusIndicator[]>(() => {
+    if (!macroSnapshot || macroSnapshot.focus.length === 0) return FOCUS_INDICATORS;
+    return macroSnapshot.focus.map((row) => ({
+      id: row.id,
+      indicator: row.indicator,
+      unit: row.unit,
+      weekly2026: row.y2026,
+      weekly2027: row.y2027,
+      weekly2028: row.y2028,
+      daily2026: Number((row.y2026 + row.weeklyDelta * 0.25).toFixed(2)),
+      daily2027: Number((row.y2027 + row.weeklyDelta * 0.2).toFixed(2)),
+      daily2028: row.y2028,
+      trend4w: row.trend4w,
+    }));
+  }, [macroSnapshot]);
 
   const portfolioTickers = useMemo(
     () =>
@@ -174,7 +227,7 @@ export function NoticiasFocusView({
             title: n.title,
             publisher: n.publisher,
           })),
-          focus: FOCUS_INDICATORS.map((f) => ({
+          focus: effectiveFocusIndicators.map((f) => ({
             indicator: f.indicator,
             y2026: fmtFocusValue(f, f.weekly2026),
             y2027: fmtFocusValue(f, f.weekly2027),
@@ -284,7 +337,11 @@ export function NoticiasFocusView({
 
   // Focus Chart Data for selected indicator
   const focusChartSeries = useMemo(() => {
-    return FOCUS_WEEKLY_HISTORY.map((pt) => {
+    const srcHistory =
+      macroSnapshot && macroSnapshot.history8w.length > 0
+        ? macroSnapshot.history8w
+        : FOCUS_WEEKLY_HISTORY;
+    return srcHistory.map((pt) => {
       if (selectedFocusKey === 'IPCA') {
         return { week: pt.week, y2026: pt.ipca2026, y2027: pt.ipca2027, unit: '%' };
       }
@@ -296,24 +353,34 @@ export function NoticiasFocusView({
       }
       return { week: pt.week, y2026: pt.cambio2026, y2027: pt.cambio2027, unit: 'R$' };
     });
-  }, [selectedFocusKey]);
+  }, [macroSnapshot, selectedFocusKey]);
 
   const focusUnit = selectedFocusKey === 'Câmbio' ? 'R$ ' : '';
   const focusSuffix = selectedFocusKey === 'Câmbio' ? '' : '%';
+
+  const handleTreasuryOrFlowLoaded = useCallback(
+    (data: { treasury?: TreasurySnapshotPayload; flow?: InvestorFlowPayload }) => {
+      if (data.treasury) setTreasuryCache(data.treasury);
+      if (data.flow) setFlowCache(data.flow);
+    },
+    [],
+  );
 
   return (
     <div className={density === 'compacta' ? 'space-y-4' : 'space-y-6'}>
       {/* TOP SUB-TAB SWITCHER */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <CntTabs
-          ariaLabel="Seções de Notícias e Focus BCB"
+          ariaLabel="Seções de Notícias, Macro e Dados Abertos"
           active={tab}
           onChange={setTab}
           variant="underline"
           tabs={[
             { id: 'noticias', label: 'Notícias & Resumo IA', count: newsItems.length },
-            { id: 'focus', label: 'Boletim Focus BCB', count: FOCUS_INDICATORS.length },
-            { id: 'calendario', label: 'Calendário de Mercado', count: EVENTS_DATA.length },
+            { id: 'focus', label: 'Macro, Focus & Curva ETTJ', count: effectiveFocusIndicators.length },
+            { id: 'tesouro', label: 'Tesouro & Fluxo B3' },
+            { id: 'dumps', label: 'Central de Dumps' },
+            { id: 'calendario', label: 'Calendário', count: EVENTS_DATA.length },
           ]}
         />
 
@@ -568,12 +635,20 @@ export function NoticiasFocusView({
         </div>
       )}
 
-      {/* TAB 2: FULL BOLETIM FOCUS BCB + 8-WEEK RECHARTS TREND */}
+      {/* TAB 2: LIVE BCB RATES + ETTJ YIELD CURVE + BOLETIM FOCUS BCB */}
       {tab === 'focus' && (
         <div className="space-y-5">
+          <YieldCurveAndRatesSection
+            macro={macroSnapshot}
+            loading={macroLoading}
+            error={macroError}
+            onRefresh={() => void loadMacro()}
+            viewportMode={viewportMode}
+          />
+
           {/* 4 Interactive Headline Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
-            {FOCUS_INDICATORS.slice(0, 4).map((row) => {
+            {effectiveFocusIndicators.slice(0, 4).map((row) => {
               const key = mapIndicatorToKey(row.indicator);
               const active = selectedFocusKey === key;
               const v2026 = focusView === 'semanal' ? row.weekly2026 : row.daily2026;
@@ -725,12 +800,16 @@ export function NoticiasFocusView({
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
             <CntSectionCard
               title="Quadro Completo — Boletim Focus BCB"
-              subtitle="Medianas consolidadas para 2026, 2027 e 2028."
+              subtitle={
+                macroSnapshot
+                  ? `Fonte: ${formatMarketSourceLabel(macroSnapshot.source)} · Medianas consolidadas para 2026, 2027 e 2028.`
+                  : 'Medianas consolidadas para 2026, 2027 e 2028.'
+              }
               className="xl:col-span-8"
             >
               {isMobile ? (
                 <div className="space-y-2.5">
-                  {FOCUS_INDICATORS.map((row) => {
+                  {effectiveFocusIndicators.map((row) => {
                     const v2026 = focusView === 'semanal' ? row.weekly2026 : row.daily2026;
                     const v2027 = focusView === 'semanal' ? row.weekly2027 : row.daily2027;
                     const v2028 = focusView === 'semanal' ? row.weekly2028 : row.daily2028;
@@ -784,7 +863,7 @@ export function NoticiasFocusView({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[var(--cnt-border-subtle)] tnum">
-                      {FOCUS_INDICATORS.map((row) => {
+                      {effectiveFocusIndicators.map((row) => {
                         const v2026 = focusView === 'semanal' ? row.weekly2026 : row.daily2026;
                         const v2027 = focusView === 'semanal' ? row.weekly2027 : row.daily2027;
                         const v2028 = focusView === 'semanal' ? row.weekly2028 : row.daily2028;
@@ -854,6 +933,25 @@ export function NoticiasFocusView({
             </CntSectionCard>
           </div>
         </div>
+      )}
+
+      {/* TAB 2B: REAL TESOURO DIRETO (GOV.BR) + B3 INVESTOR FLOW */}
+      {tab === 'tesouro' && (
+        <TreasuryAndFlowPanel
+          viewportMode={viewportMode}
+          onOpenComposer={onOpenComposer}
+          onDataLoaded={handleTreasuryOrFlowLoaded}
+        />
+      )}
+
+      {/* TAB 2C: WEEKLY DUMPS (.jsonl.zip) INGESTION CENTER & FIRESTORE SYNC */}
+      {tab === 'dumps' && (
+        <DumpsIngestionCenter
+          macro={macroSnapshot}
+          treasury={treasuryCache}
+          investorFlow={flowCache}
+          onDumpsUpdated={() => void loadMacro()}
+        />
       )}
 
       {/* TAB 3: MARKET CALENDAR (COPOM, FED, EARNINGS, DATA-COM, CVM) */}

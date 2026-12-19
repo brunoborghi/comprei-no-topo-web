@@ -2414,6 +2414,7 @@ function CompreiNoTopoApp() {
                 density={density}
                 onOpenSecurity={handleOpenSecurity}
                 onOpenLiveChart={handleOpenLiveChart}
+                onOpenComposer={handleOpenComposer}
               />
             )}
 

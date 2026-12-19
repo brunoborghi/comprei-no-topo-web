@@ -1,5 +1,5 @@
 {
-  "version": "1.1.0",
+  "version": "1.2.0",
   "firebase": {
     "projectId": "manifest-camera-vlhpf",
     "firestoreDatabaseId": "ai-studio-compreinotopo-d38a7977-39d6-49f9-a2bb-429b57ab36c8",
@@ -13,7 +13,8 @@
       "transactions": 250,
       "customProducts": 100,
       "priceAlerts": 100,
-      "corporateEventOverrides": 200
+      "corporateEventOverrides": 200,
+      "marketSnapshots": 20
     },
     "docIdSanitization": "Regex [^a-zA-Z0-9_-] replaced with '_', max length 64.",
     "timestamps": "Use FieldValue.serverTimestamp() on createdAt (preserve existing on update) and updatedAt."
@@ -53,6 +54,8 @@
     ],
     "CorporateEventKind": ["dividend", "jcp", "split", "bonus"],
     "CorporateEventOverrideAction": ["override", "ignore", "manual"],
+    "MarketSnapshotKey": ["macro", "treasury", "investor_flow", "dump_manifest"],
+    "MarketDataSource": ["dump", "dadosdemercado_api", "bcb_public", "reference"],
     "ThemeMode": ["dark", "light"],
     "DensityMode": ["confortavel", "compacta"]
   },
@@ -181,6 +184,20 @@
         "denominator": { "dart": "double?", "required": false },
         "taxRatePct": { "dart": "double?", "required": false },
         "notes": { "dart": "String", "required": true, "maxLength": 240 },
+        "createdAt": { "dart": "DateTime", "firestore": "Timestamp", "required": true },
+        "updatedAt": { "dart": "DateTime", "firestore": "Timestamp", "required": true }
+      }
+    },
+    "marketSnapshots": {
+      "path": "/users/{userId}/marketSnapshots/{snapshotId}",
+      "dartEntity": "MarketSnapshotEntity",
+      "notes": "snapshotId MUST equal snapshotKey (macro | treasury | investor_flow | dump_manifest). Native Firestore Map in summary (max 24 keys, never JSON string).",
+      "fields": {
+        "ownerId": { "dart": "String", "required": true, "maxLength": 128 },
+        "snapshotKey": { "dart": "String", "enum": "MarketSnapshotKey", "required": true, "maxLength": 32 },
+        "source": { "dart": "String", "enum": "MarketDataSource", "required": true, "maxLength": 32 },
+        "summary": { "dart": "Map<String, dynamic>", "required": true, "maxKeys": 24 },
+        "recordCount": { "dart": "int", "min": 0, "required": true },
         "createdAt": { "dart": "DateTime", "firestore": "Timestamp", "required": true },
         "updatedAt": { "dart": "DateTime", "firestore": "Timestamp", "required": true }
       }

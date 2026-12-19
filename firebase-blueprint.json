@@ -465,6 +465,52 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "MarketSnapshot": {
+      "title": "MarketSnapshot",
+      "description": "Compact market intelligence snapshot synced from Dados de Mercado (macro Focus/ETTJ, Tesouro Direto, B3 investor flow, or dump manifest) across Web and Flutter clients.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "snapshotKey": {
+          "type": "string",
+          "enum": ["macro", "treasury", "investor_flow", "dump_manifest"],
+          "maxLength": 32
+        },
+        "source": {
+          "type": "string",
+          "enum": ["dump", "dadosdemercado_api", "bcb_public", "reference"],
+          "maxLength": 32
+        },
+        "summary": {
+          "type": "object",
+          "description": "Structured native Firestore map holding compact macro, treasury, investor flow, or dump manifest fields."
+        },
+        "recordCount": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "snapshotKey",
+        "source",
+        "summary",
+        "recordCount",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -491,6 +537,10 @@
     "/users/{userId}/corporateEventOverrides/{overrideId}": {
       "schema": { "$ref": "#/entities/CorporateEventOverride" },
       "description": "User manual overrides, ignores, and custom corporate events (dividends, JCP, splits, bonuses)."
+    },
+    "/users/{userId}/marketSnapshots/{snapshotId}": {
+      "schema": { "$ref": "#/entities/MarketSnapshot" },
+      "description": "Compact Dados de Mercado snapshots (macro Focus/ETTJ, Tesouro Direto, B3 investor flow, dump manifest) synced across Web and Flutter."
     }
   }
 }

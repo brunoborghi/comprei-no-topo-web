@@ -154,3 +154,164 @@ public sealed record AnalyzeImportRequest(
     string? FileType,
     List<ImportSheetSample>? Sheets,
     bool? ForceRefresh);
+
+public sealed record DumpDatasetMeta(
+    string Key,
+    string Label,
+    string Description,
+    string ExpectedFilePrefix,
+    bool Loaded,
+    string? FileName,
+    string? IngestedAt,
+    int RecordCount,
+    int TickersIndexed,
+    long BytesStored);
+
+public sealed record DumpStatusSummary(
+    bool DadosDeMercadoConfigured,
+    int LoadedCount,
+    int TotalSupported,
+    int TotalRecordsIndexed,
+    string UpdatedAt,
+    List<DumpDatasetMeta> Datasets);
+
+public sealed record DumpIngestJsonRequest(
+    string? FileName,
+    string? DatasetType,
+    string? ContentBase64,
+    List<JsonElement>? Lines);
+
+public sealed record MacroCurrentRates(
+    double SelicPct,
+    double CdiPct,
+    double Ipca12mPct,
+    double UsdBrl);
+
+public sealed record FocusExpectationRow(
+    string Id,
+    string Indicator,
+    string Unit,
+    double Y2026,
+    double Y2027,
+    double Y2028,
+    double WeeklyDelta,
+    string Trend4w);
+
+public sealed record YieldCurvePoint(
+    int MaturityMonths,
+    string Label,
+    double PreRatePct,
+    double IpcaRealRatePct,
+    double ImpliedInflationPct);
+
+public sealed record MacroHistoryPoint(
+    string Week,
+    double Ipca2026,
+    double Ipca2027,
+    double Selic2026,
+    double Selic2027,
+    double Pib2026,
+    double Pib2027,
+    double Cambio2026,
+    double Cambio2027);
+
+public sealed record MacroSnapshotPayload(
+    string Source,
+    string UpdatedAt,
+    string ReferenceDate,
+    MacroCurrentRates CurrentRates,
+    List<FocusExpectationRow> Focus,
+    List<YieldCurvePoint> YieldCurves,
+    List<MacroHistoryPoint> History8w);
+
+public sealed record TreasuryBondItem(
+    string Id,
+    string Name,
+    string Category,
+    string MaturityDate,
+    string AnnualRateLabel,
+    double AnnualRatePct,
+    double UnitPriceBrl,
+    double MinInvestmentBrl,
+    string Liquidity,
+    string Indexer);
+
+public sealed record TreasurySnapshotPayload(
+    string Source,
+    string UpdatedAt,
+    List<TreasuryBondItem> Bonds);
+
+public sealed record InvestorFlowTotals(
+    double ForeignMn,
+    double InstitutionalMn,
+    double IndividualMn,
+    double OthersMn);
+
+public sealed record InvestorFlowPoint(
+    string Date,
+    double ForeignMn,
+    double InstitutionalMn,
+    double IndividualMn,
+    double OthersMn);
+
+public sealed record InvestorFlowPayload(
+    string Source,
+    string Range,
+    string UpdatedAt,
+    InvestorFlowTotals TotalsMn,
+    List<InvestorFlowPoint> Series);
+
+public sealed record CvmRatios(
+    double? RoePct,
+    double? RoicPct,
+    double? NetMarginPct,
+    double? EbitdaMarginPct,
+    double? NetDebtToEbitda,
+    double? CurrentLiquidity,
+    double? CagrRevenue5yPct,
+    double? CagrNetIncome5yPct);
+
+public sealed record CvmIncomeRow(
+    int Year,
+    string Period,
+    double RevenueBn,
+    double? GrossProfitBn,
+    double? EbitdaBn,
+    double? EbitBn,
+    double NetIncomeBn,
+    double NetMarginPct);
+
+public sealed record CvmBalanceRow(
+    int Year,
+    double TotalAssetsBn,
+    double CashAndEquivalentsBn,
+    double GrossDebtBn,
+    double NetDebtBn,
+    double EquityBn);
+
+public sealed record CvmCashFlowRow(
+    int Year,
+    double OperatingCfBn,
+    double InvestingCfBn,
+    double FinancingCfBn,
+    double FreeCashFlowBn);
+
+public sealed record CvmDocumentItem(
+    string Id,
+    string Date,
+    string Category,
+    string Title,
+    string? Url);
+
+public sealed record CvmFinancialsPayload(
+    string Ticker,
+    string CompanyName,
+    int? CvmCode,
+    string Source,
+    string UpdatedAt,
+    CvmRatios Ratios,
+    List<CvmIncomeRow> Incomes,
+    List<CvmBalanceRow> Balances,
+    List<CvmCashFlowRow> CashFlows,
+    List<CvmDocumentItem> Documents);
+

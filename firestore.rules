@@ -233,6 +233,28 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidMarketSnapshot(data, userId, snapshotId) {
+      return data.keys().hasAll([
+          'ownerId', 'snapshotKey', 'source', 'summary', 'recordCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'snapshotKey', 'source', 'summary', 'recordCount', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId
+        && data.snapshotKey is string
+        && data.snapshotKey.size() >= 4 && data.snapshotKey.size() <= 32
+        && data.snapshotKey in ['macro', 'treasury', 'investor_flow', 'dump_manifest']
+        && data.snapshotKey == snapshotId
+        && data.source is string
+        && data.source.size() >= 4 && data.source.size() <= 32
+        && data.source in ['dump', 'dadosdemercado_api', 'bcb_public', 'reference']
+        && data.summary is map
+        && data.summary.keys().size() <= 24
+        && data.recordCount is number && data.recordCount >= 0 && data.recordCount <= 500000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // Master User Document (PII strictly isolated to Owner)
     match /users/{userId} {
       allow get: if isValidId(userId) && isOwner(userId);
@@ -372,6 +394,29 @@ service cloud.firestore {
             'notes', 'updatedAt'
           ]);
         allow delete: if isValidId(userId) && isValidId(overrideId) && isVerifiedOwner(userId);
+      }
+
+      // Subcollection: Compact Market Intelligence Snapshots (Macro, Tesouro, Fluxo B3, Dump Manifest)
+      match /marketSnapshots/{snapshotId} {
+        allow get: if isValidId(userId) && isValidId(snapshotId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(snapshotId)
+          && isVerifiedOwner(userId)
+          && isValidMarketSnapshot(incoming(), userId, snapshotId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && existsAfter(/databases/$(database)/documents/users/$(userId));
+        allow update: if isValidId(userId) && isValidId(snapshotId)
+          && isVerifiedOwner(userId)
+          && isValidMarketSnapshot(incoming(), userId, snapshotId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().snapshotKey == existing().snapshotKey
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'source', 'summary', 'recordCount', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(snapshotId) && isVerifiedOwner(userId);
       }
     }
   }

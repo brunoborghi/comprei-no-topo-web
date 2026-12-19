@@ -381,6 +381,181 @@ paths:
                   cached: { type: boolean }
                   fetchedAt: { type: string, format: date-time }
 
+  /api/market/macro:
+    get:
+      operationId: getMarketMacro
+      summary: Boletim Focus BCB, taxas oficiais BCB SGS (Selic, CDI, IPCA 12m, PTAX) e Curvas de Juros ETTJ
+      responses:
+        '200':
+          description: Snapshot macroeconômico híbrido (Dump semanal, BCB Olinda/SGS público ou Dados de Mercado API)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  source: { type: string, enum: [dump, dadosdemercado_api, bcb_public, reference] }
+                  updatedAt: { type: string, format: date-time }
+                  referenceDate: { type: string }
+                  currentRates:
+                    type: object
+                    properties:
+                      selicPct: { type: number }
+                      cdiPct: { type: number }
+                      ipca12mPct: { type: number }
+                      usdBrl: { type: number }
+                  focus: { type: array, items: { type: object } }
+                  yieldCurves: { type: array, items: { type: object } }
+                  history8w: { type: array, items: { type: object } }
+
+  /api/market/treasury:
+    get:
+      operationId: getMarketTreasury
+      summary: Taxas de compra e Preços Unitários (PU) oficiais do Tesouro Direto via Tesouro Transparente Gov.BR ou Dump
+      responses:
+        '200':
+          description: Lista de títulos públicos ofertados (Selic, IPCA+, Prefixado, RendA+, Educa+)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  source: { type: string, enum: [dump, dadosdemercado_api, bcb_public, reference] }
+                  updatedAt: { type: string, format: date-time }
+                  bonds: { type: array, items: { type: object } }
+
+  /api/market/investor-flow:
+    get:
+      operationId: getMarketInvestorFlow
+      summary: Fluxo líquido de investidores na B3 (Estrangeiro, Institucional e Pessoa Física)
+      parameters:
+        - name: range
+          in: query
+          schema:
+            type: string
+            enum: [30d, 12m, 5y]
+            default: 12m
+      responses:
+        '200':
+          description: Totais e série temporal de fluxo de capital na B3 em R$ milhões
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  source: { type: string, enum: [dump, dadosdemercado_api, bcb_public, reference] }
+                  range: { type: string, enum: [30d, 12m, 5y] }
+                  updatedAt: { type: string, format: date-time }
+                  totalsMn: { type: object }
+                  series: { type: array, items: { type: object } }
+
+  /api/market/financials/{ticker}:
+    get:
+      operationId: getMarketCvmFinancials
+      summary: Demonstrativos CVM de 10 anos (DRE, Balanço Patrimonial, DFC e Fatos Relevantes) para empresas B3
+      parameters:
+        - name: ticker
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[A-Z][A-Z0-9]{3,7}$'
+      responses:
+        '200':
+          description: Série padronizada CVM de até 10 anos + indicadores e documentos CVM
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ticker: { type: string }
+                  companyName: { type: string }
+                  cvmCode: { type: integer, nullable: true }
+                  source: { type: string, enum: [dump, dadosdemercado_api, bcb_public, reference] }
+                  updatedAt: { type: string, format: date-time }
+                  ratios: { type: object }
+                  incomes: { type: array, items: { type: object } }
+                  balances: { type: array, items: { type: object } }
+                  cashFlows: { type: array, items: { type: object } }
+                  documents: { type: array, items: { type: object } }
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /api/market/dumps/status:
+    get:
+      operationId: getMarketDumpsStatus
+      summary: Manifesto dos 8 datasets semanais (.jsonl.zip) ingeridos no servidor
+      responses:
+        '200':
+          description: Estado dos snapshots locais e contagem de registros indexados
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  dadosDeMercadoConfigured: { type: boolean }
+                  loadedCount: { type: integer }
+                  totalSupported: { type: integer }
+                  totalRecordsIndexed: { type: integer }
+                  updatedAt: { type: string, format: date-time }
+                  datasets: { type: array, items: { type: object } }
+
+  /api/market/dumps/ingest:
+    post:
+      operationId: ingestMarketDump
+      summary: Ingestão segura em streaming de dump semanal (.jsonl.zip ou .jsonl) do Dados de Mercado (máx. 50 MB)
+      parameters:
+        - name: x-file-name
+          in: header
+          required: false
+          schema: { type: string }
+        - name: x-dataset-type
+          in: header
+          required: false
+          schema:
+            type: string
+            enum:
+              - financial-statements-10y
+              - dividends-5y
+              - corporate-actions-10y
+              - macro-indicators-10y
+              - yield-curves-10y
+              - investor-flow-5y
+              - quotes-5y
+              - ibov-composition-10y
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+          application/json:
+            schema:
+              type: object
+              properties:
+                fileName: { type: string }
+                datasetType: { type: string }
+                contentBase64: { type: string }
+      responses:
+        '200':
+          description: Resumo da indexação local e manifesto atualizado
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  fileName: { type: string }
+                  dataset: { type: string }
+                  recordCount: { type: integer }
+                  tickersIndexed: { type: integer }
+                  bytesStored: { type: integer }
+                  status: { type: object }
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '413':
+          $ref: '#/components/responses/ErrorResponse'
+
   /api/ai/status:
     get:
       operationId: getAiStatus

@@ -8,6 +8,12 @@ import {
   createInvestorAuthMiddleware,
   registerAuthAndScalarRoutes,
 } from './serverAuth';
+import {
+  getDadosDeMercadoCorporateEvents,
+  getLoadedDumpsCount,
+  isDadosDeMercadoConfigured,
+  registerDadosDeMercadoRoutes,
+} from './serverDadosDeMercado';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -115,7 +121,7 @@ interface ServerCorporateEvent {
   denominator: number | null;
   splitRatio: string | null;
   currency: 'BRL' | 'USD';
-  source: 'yahoo' | 'brapi';
+  source: 'yahoo' | 'brapi' | 'dadosdemercado';
   label: string;
 }
 
@@ -1356,14 +1362,19 @@ async function startServer() {
     res.json({
       status: 'ok',
       service: 'comprei-no-topo-api',
-      version: '2.5.0',
+      version: '2.6.0',
       authMode: 'oauth2-pkce+firebase-oidc-allowlist',
       scalarUrl: '/scalar',
       aiConfigured: isGeminiConfigured(),
       brapiTokenConfigured: Boolean(getBrapiToken()),
+      dadosDeMercadoConfigured: isDadosDeMercadoConfigured(),
+      loadedDumpsCount: getLoadedDumpsCount(),
       timestamp: new Date().toISOString(),
     });
   });
+
+  // Dados de Mercado Hybrid Engine (CVM 10y, Focus, ETTJ, Tesouro, Investor Flow & Weekly Dumps)
+  registerDadosDeMercadoRoutes(app);
 
   // Live Market Quotes Proxy (GET /api/market/quotes?tickers=ITUB4,^BVSP,USDBRL=X,BTC-USD)
   app.get('/api/market/quotes', async (req, res) => {
@@ -1569,10 +1580,23 @@ async function startServer() {
     }
 
     const settled = await Promise.all(
-      tickers.map(async (t) => ({
-        ticker: t,
-        events: await fetchCorporateEventsForTicker(t, range),
-      })),
+      tickers.map(async (t) => {
+        const remoteEvents = await fetchCorporateEventsForTicker(t, range);
+        const dumpEvents = getDadosDeMercadoCorporateEvents(t);
+        if (dumpEvents.length === 0) {
+          return { ticker: t, events: remoteEvents };
+        }
+        // Deduplicate by kind + exDate, prioritizing official B3 Dados de Mercado dump events
+        const mergedMap = new Map<string, ServerCorporateEvent>();
+        for (const ev of remoteEvents) {
+          mergedMap.set(`${ev.kind}:${ev.exDate}`, ev);
+        }
+        for (const dev of dumpEvents) {
+          mergedMap.set(`${dev.kind}:${dev.exDate}`, dev);
+        }
+        const merged = Array.from(mergedMap.values()).sort((a, b) => b.exDate.localeCompare(a.exDate));
+        return { ticker: t, events: merged };
+      }),
     );
 
     const eventsByTicker: Record<string, ServerCorporateEvent[]> = {};
@@ -1588,6 +1612,8 @@ async function startServer() {
       totalEvents,
       range,
       brapiTokenConfigured: Boolean(getBrapiToken()),
+      dadosDeMercadoConfigured: isDadosDeMercadoConfigured(),
+      loadedDumpsCount: getLoadedDumpsCount(),
       fetchedAt: new Date().toISOString(),
     });
   });

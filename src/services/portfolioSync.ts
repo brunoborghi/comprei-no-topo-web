@@ -620,3 +620,79 @@ export async function deleteCloudCorporateEventOverride(
     handleFirestoreError(err, OperationType.DELETE, path);
   }
 }
+
+export type MarketSnapshotKey = 'macro' | 'treasury' | 'investor_flow' | 'dump_manifest';
+export type MarketSnapshotSource = 'dump' | 'dadosdemercado_api' | 'bcb_public' | 'reference';
+
+export interface CloudMarketSnapshotRecord {
+  snapshotKey: MarketSnapshotKey;
+  source: MarketSnapshotSource;
+  summary: Record<string, unknown>;
+  recordCount: number;
+  updatedAtIso: string;
+}
+
+/** Saves a compact market intelligence snapshot to /users/{uid}/marketSnapshots/{snapshotKey} using native Firestore maps */
+export async function saveCloudMarketSnapshot(
+  uid: string,
+  snapshotKey: MarketSnapshotKey,
+  source: MarketSnapshotSource,
+  summary: Record<string, unknown>,
+  recordCount: number,
+): Promise<void> {
+  const path = `users/${uid}/marketSnapshots/${snapshotKey}`;
+  const ref = doc(db, 'users', uid, 'marketSnapshots', snapshotKey);
+  try {
+    const snap = await getDoc(ref);
+    const existingCreated = snap.exists() ? snap.data().createdAt : null;
+
+    // Enforce blueprint cap: at most 24 top-level keys on summary map, no undefined values
+    const cleanSummary: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(summary).slice(0, 24)) {
+      if (v !== undefined) cleanSummary[k] = v;
+    }
+
+    await setDoc(ref, {
+      ownerId: uid,
+      snapshotKey,
+      source,
+      summary: cleanSummary,
+      recordCount: Math.max(0, Math.min(500000, Math.round(Number(recordCount) || 0))),
+      createdAt: existingCreated || serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+/** Loads compact market snapshots saved for the authenticated user (bounded one-time read, max 8 docs) */
+export async function loadCloudMarketSnapshots(
+  uid: string,
+): Promise<Partial<Record<MarketSnapshotKey, CloudMarketSnapshotRecord>>> {
+  const path = `users/${uid}/marketSnapshots`;
+  try {
+    const snap = await getDocs(
+      query(collection(db, path), where('ownerId', '==', uid), limit(8)),
+    );
+    const out: Partial<Record<MarketSnapshotKey, CloudMarketSnapshotRecord>> = {};
+    for (const d of snap.docs) {
+      const data = d.data();
+      const key = String(data.snapshotKey || d.id) as MarketSnapshotKey;
+      if (!['macro', 'treasury', 'investor_flow', 'dump_manifest'].includes(key)) continue;
+      out[key] = {
+        snapshotKey: key,
+        source: (data.source as MarketSnapshotSource) || 'reference',
+        summary: (data.summary as Record<string, unknown>) || {},
+        recordCount: Number(data.recordCount || 0),
+        updatedAtIso:
+          typeof data.updatedAt?.toDate === 'function'
+            ? data.updatedAt.toDate().toISOString()
+            : new Date().toISOString(),
+      };
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
