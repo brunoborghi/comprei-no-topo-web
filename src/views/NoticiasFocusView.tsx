@@ -8,6 +8,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { apiFetch } from '../services/apiClient';
 import {
   AlertCircle,
   Calendar,
@@ -127,7 +128,7 @@ export function NoticiasFocusView({
     setNewsError(null);
     try {
       const qs = portfolioTickers.slice(0, 8).join(',');
-      const res = await fetch(`/api/market/news?tickers=${encodeURIComponent(qs)}`);
+      const res = await apiFetch(`/api/market/news?tickers=${encodeURIComponent(qs)}`);
       if (!res.ok) throw new Error('Falha ao buscar notícias em tempo real.');
       const json = (await res.json()) as { items?: MarketNewsItem[] };
       if (json.items && json.items.length > 0) {
@@ -162,7 +163,7 @@ export function NoticiasFocusView({
 
       const controller = new AbortController();
       const timeoutId = window.setTimeout(() => controller.abort(), 25000);
-      const res = await fetch('/api/ai/market-briefing', {
+      const res = await apiFetch('/api/ai/market-briefing', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         signal: controller.signal,

@@ -29,7 +29,10 @@ export type FinancialStatus =
 export type AssetClass =
   | 'Ações BR'
   | 'FIIs'
+  | 'ETFs'
+  | 'BDRs'
   | 'Stocks EUA'
+  | 'Cripto'
   | 'Tesouro'
   | 'Renda Fixa'
   | 'Previdência / Outros';
@@ -425,6 +428,131 @@ export interface MarketSearchItem {
   name: string;
   exchange: string;
   quoteType: string;
+  assetClass?: AssetClass;
+  currency?: 'BRL' | 'USD';
+  sector?: string;
+  price?: number | null;
+  changePct?: number | null;
+  volume?: number | null;
+  marketCap?: number | null;
+}
+
+export type CorporateEventKind = 'dividend' | 'jcp' | 'split' | 'bonus';
+
+export interface CorporateEvent {
+  id: string;
+  ticker: string;
+  kind: CorporateEventKind;
+  exDate: string; // YYYY-MM-DD
+  paymentDate: string | null;
+  amountPerShare: number | null;
+  numerator: number | null;
+  denominator: number | null;
+  splitRatio: string | null;
+  currency: 'BRL' | 'USD';
+  source: 'yahoo' | 'brapi';
+  label: string;
+}
+
+export type CorporateEventOverrideAction = 'override' | 'ignore' | 'manual';
+
+export interface CorporateEventOverride {
+  id: string;
+  eventKey: string;
+  ticker: string;
+  kind: CorporateEventKind;
+  action: CorporateEventOverrideAction;
+  exDate: string; // YYYY-MM-DD
+  paymentDate?: string | null;
+  amountPerShare?: number | null;
+  totalOverrideBrl?: number | null;
+  numerator?: number | null;
+  denominator?: number | null;
+  taxRatePct?: number | null;
+  notes: string;
+}
+
+export interface DynamicAssetProfile {
+  ticker: string;
+  name: string;
+  assetClass: AssetClass;
+  sector: string;
+  exchange: string;
+  currency: 'BRL' | 'USD';
+  price: number;
+  changePct: number | null;
+  sparkline: number[];
+  fiftyTwoWeekHigh: number | null;
+  fiftyTwoWeekLow: number | null;
+  dy12m: number | null;
+  annualDps5y: number[];
+  fundamentals: {
+    pl: number | null;
+    pvp: number | null;
+    lpa: number | null;
+    vpa: number | null;
+    valorMercadoBi: number | null;
+    liquidezMediaM: number | null;
+    roePct: number | null;
+    dividendYieldPct: number | null;
+  };
+  events: CorporateEvent[];
+  source: 'yahoo' | 'brapi' | 'hybrid';
+  brapiEnhanced: boolean;
+  fetchedAt: string;
+}
+
+export interface AppliedSplitRecord {
+  id: string;
+  eventKey: string;
+  ticker: string;
+  kind: 'split' | 'bonus';
+  exDate: string;
+  ratioLabel: string;
+  numerator: number;
+  denominator: number;
+  qtyBefore: number;
+  qtyAfter: number;
+  avgPriceBefore: number;
+  avgPriceAfter: number;
+  source: 'auto' | 'overridden' | 'manual';
+  notes: string;
+}
+
+export interface ComputedDividendRecord {
+  id: string;
+  eventKey: string;
+  ticker: string;
+  assetName: string;
+  assetClass: AssetClass;
+  kind: 'dividend' | 'jcp';
+  exDate: string;
+  paymentDate: string | null;
+  heldQuantity: number;
+  amountPerShare: number;
+  grossBrl: number;
+  taxRatePct: number;
+  netBrl: number;
+  currency: 'BRL' | 'USD';
+  source: 'auto' | 'overridden' | 'manual';
+  notes: string;
+}
+
+export interface ConsolidatedEventsResult {
+  appliedSplits: AppliedSplitRecord[];
+  computedDividends: ComputedDividendRecord[];
+  dividendMatrix: DividendAssetRow[];
+  splitAdjustedPositions: Record<
+    string,
+    {
+      quantity: number;
+      avgPrice: number;
+      appliedSplitsCount: number;
+    }
+  >;
+  autoDividendsCount: number;
+  autoSplitsCount: number;
+  overriddenCount: number;
 }
 
 export interface HorizontalDrawing {
@@ -550,6 +678,7 @@ export interface ImportPreviewRow {
 
 export interface SmartImportCommitPayload {
   rows: ImportPreviewRow[];
+  consolidateWithMarket?: boolean;
   nativeBackup?: {
     data: NativeBackupPayload;
     mode: 'merge' | 'replace';

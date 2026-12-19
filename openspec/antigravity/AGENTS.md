@@ -122,6 +122,7 @@ Consulte as regras detalhadas em `.agents/rules/`:
 - `06-charts-and-screen-parity.md` — TradingView Lightweight Charts v5 local, Syncfusion Charts e mapa tela-a-tela `openspec/_web_ref/src/`.
 - `07-performance-and-functional-parity.md` — 6 Leis de Performance 60 FPS (Web + Mobile), tabelas full-width alinhadas à esquerda e matriz funcional completa sem botões mortos.
 - `08-ux-motion-logos-and-deeplinks.md` — `CntPressable` isolado (sem vazamento de clique), `CntHaptics`, formulários editoriais (`CntFieldWell`), logos via `/api/market/logo/:ticker`, favicon, gráficos magnéticos, tempo da vela no candlestick, Heatmap & Comparador full-width, links cruzados `GoRouter` e abertura de notícias (`url_launcher`).
+- `09-universal-search-and-corporate-events.md` — Busca universal B3/EUA/Cripto (`/api/market/catalog`, `/api/market/search`, `/api/market/profile/:ticker`), motor determinístico de proventos + splits/bonificações (`/api/market/events`), ajustes manuais (`corporateEventOverrides`) e importação apenas por transações.
 
 Referências prontas em `openspec/antigravity/`:
 - `VISUAL_BLUEPRINT.md` — Anatomia pixel-a-pixel do Shell, Header, Cards, Gráficos e Telas.
@@ -129,6 +130,7 @@ Referências prontas em `openspec/antigravity/`:
 - `reference/cnt_design_system.dart` — `CntColors`, `CntTextStyles`, `CntTheme` cacheado, `CntHaptics`, `CntPressable` isolado, `CntAssetLogo`, `CntFieldWell`, `CntBrandMark`, `CntSectionCard`, `CntSegmentedTabs` e `showCntRightDrawer`.
 - `reference/cnt_tradingview_chart.dart` — Bridge multiplataforma do TradingView v5 local (`webview_flutter` + Web `srcdoc`, Overlay Guard, contador de tempo da vela, `hover` com RSI/`click`, filtro de bolsa e `IBOV`/`IFIX`).
 - `reference/cnt_analytical_charts.dart` — Gráficos analíticos Syncfusion (`RepaintBoundary`, `animationDuration: 0`, hover contínuo magnético via `MouseRegion` + haptic scrub, eixo Y em 1 linha, barras mensais `width: 0.58`).
+- `reference/cnt_corporate_events_engine.dart` — Motor puro Dart (`CntCorporateEventsEngine.consolidate`) espelhando 1:1 `src/utils/corporateEventsEngine.ts` (replay cronológico de compras/vendas, splits/bonificações preservando custo, proventos/JCP e overrides manuais).
 
 Workflows executáveis em `.agents/workflows/`:
 - `/sync-openspec` — Sincroniza specs, contratos, TradingView assets, favicon e espelho visual `_web_ref` do Repo A.

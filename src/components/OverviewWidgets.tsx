@@ -9,6 +9,7 @@ import {
   TrendingDown,
   TrendingUp,
 } from 'lucide-react';
+import { apiFetch } from '../services/apiClient';
 import {
   DIVIDEND_MATRIX,
   EVENTS_DATA,
@@ -367,6 +368,7 @@ export function MoversAndTopPositionsGrid({
                 >
                   <div className="flex items-center gap-2 min-w-0">
                     <CntAssetLogo
+                      ticker={asset.ticker}
                       code={asset.brandCode}
                       bg={asset.brandBg}
                       fg={asset.brandFg}
@@ -408,6 +410,7 @@ export function MoversAndTopPositionsGrid({
                 >
                   <div className="flex items-center gap-2 min-w-0">
                     <CntAssetLogo
+                      ticker={asset.ticker}
                       code={asset.brandCode}
                       bg={asset.brandBg}
                       fg={asset.brandFg}
@@ -462,6 +465,7 @@ export function MoversAndTopPositionsGrid({
               >
                 <div className="flex items-center gap-2.5 min-w-0 flex-1">
                   <CntAssetLogo
+                    ticker={asset.ticker}
                     code={asset.brandCode}
                     bg={asset.brandBg}
                     fg={asset.brandFg}
@@ -531,7 +535,7 @@ export function MarketIndicesAndNewsRow({
     const load = async () => {
       try {
         const syms = OVERVIEW_INDICES.map((i) => i.symbol).join(',');
-        const qRes = await fetch(`/api/market/quotes?tickers=${encodeURIComponent(syms)}`);
+        const qRes = await apiFetch(`/api/market/quotes?tickers=${encodeURIComponent(syms)}`);
         if (qRes.ok && active) {
           const qJson = (await qRes.json()) as { quotes?: Record<string, LiveQuoteEntry> };
           if (qJson.quotes) setIndices(qJson.quotes);
@@ -546,7 +550,7 @@ export function MarketIndicesAndNewsRow({
           .slice(0, 6)
           .map((a) => a.ticker)
           .join(',');
-        const nRes = await fetch(`/api/market/news?tickers=${encodeURIComponent(tickers)}`);
+        const nRes = await apiFetch(`/api/market/news?tickers=${encodeURIComponent(tickers)}`);
         if (nRes.ok && active) {
           const nJson = (await nRes.json()) as { items?: MarketNewsItem[] };
           if (nJson.items && nJson.items.length > 0) {

@@ -15,6 +15,7 @@ import { OperationType, db, handleFirestoreError } from '../firebase';
 import type {
   Asset,
   AssetClass,
+  CorporateEventOverride,
   CustomProduct,
   DensityMode,
   PriceAlert,
@@ -39,6 +40,7 @@ export interface CloudPortfolioSnapshot {
   transactions: Transaction[];
   customProducts: CustomProduct[];
   priceAlerts: PriceAlert[];
+  corporateEventOverrides?: CorporateEventOverride[];
 }
 
 function sanitizeDocId(raw: string): string {
@@ -79,7 +81,7 @@ export async function loadCloudPortfolio(uid: string): Promise<CloudPortfolioSna
 
   const u = userSnap.data();
 
-  const [assetsSnap, txSnap, productsSnap, alertsSnap] = await Promise.all([
+  const [assetsSnap, txSnap, productsSnap, alertsSnap, overridesSnap] = await Promise.all([
     (async () => {
       const path = `users/${uid}/assets`;
       try {
@@ -118,6 +120,17 @@ export async function loadCloudPortfolio(uid: string): Promise<CloudPortfolioSna
         );
       } catch (err) {
         handleFirestoreError(err, OperationType.LIST, path);
+      }
+    })(),
+    (async () => {
+      const path = `users/${uid}/corporateEventOverrides`;
+      try {
+        return await getDocs(
+          query(collection(db, path), where('ownerId', '==', uid), limit(200)),
+        );
+      } catch {
+        // Gracefully return empty if collection doesn't exist yet
+        return { docs: [] };
       }
     })(),
   ]);
@@ -208,6 +221,25 @@ export async function loadCloudPortfolio(uid: string): Promise<CloudPortfolioSna
     };
   });
 
+  const corporateEventOverrides: CorporateEventOverride[] = overridesSnap.docs.map((d) => {
+    const data = d.data();
+    return {
+      id: d.id,
+      eventKey: String(data.eventKey || d.id),
+      ticker: String(data.ticker || ''),
+      kind: (data.kind as CorporateEventOverride['kind']) || 'dividend',
+      action: (data.action as CorporateEventOverride['action']) || 'override',
+      exDate: String(data.exDate || '2026-01-01'),
+      paymentDate: typeof data.paymentDate === 'string' ? data.paymentDate : null,
+      amountPerShare: typeof data.amountPerShare === 'number' ? data.amountPerShare : null,
+      totalOverrideBrl: typeof data.totalOverrideBrl === 'number' ? data.totalOverrideBrl : null,
+      numerator: typeof data.numerator === 'number' ? data.numerator : null,
+      denominator: typeof data.denominator === 'number' ? data.denominator : null,
+      taxRatePct: typeof data.taxRatePct === 'number' ? data.taxRatePct : null,
+      notes: String(data.notes || ''),
+    };
+  });
+
   return {
     profile: {
       displayName: String(u.displayName || 'Investidor'),
@@ -225,6 +257,7 @@ export async function loadCloudPortfolio(uid: string): Promise<CloudPortfolioSna
     transactions,
     customProducts,
     priceAlerts,
+    corporateEventOverrides,
   };
 }
 
@@ -340,6 +373,28 @@ export async function migrateLocalPortfolioToCloud(
       targetValue: Math.max(0, Number(alert.targetValue) || 0),
       note: clampStr(alert.note, 200, ''),
       active: Boolean(alert.active),
+      createdAt: now,
+      updatedAt: now,
+    });
+  }
+
+  for (const ov of (payload.corporateEventOverrides || []).slice(0, 120)) {
+    const id = sanitizeDocId(ov.id);
+    const ref = doc(db, 'users', uid, 'corporateEventOverrides', id);
+    batch.set(ref, {
+      ownerId: uid,
+      eventKey: clampStr(ov.eventKey, 96, id),
+      ticker: clampStr(ov.ticker, 24, 'ITUB4'),
+      kind: ov.kind,
+      action: ov.action,
+      exDate: clampStr(ov.exDate, 10, '2026-01-01'),
+      paymentDate: ov.paymentDate ? clampStr(ov.paymentDate, 10) : null,
+      amountPerShare: typeof ov.amountPerShare === 'number' ? ov.amountPerShare : null,
+      totalOverrideBrl: typeof ov.totalOverrideBrl === 'number' ? ov.totalOverrideBrl : null,
+      numerator: typeof ov.numerator === 'number' ? ov.numerator : null,
+      denominator: typeof ov.denominator === 'number' ? ov.denominator : null,
+      taxRatePct: typeof ov.taxRatePct === 'number' ? ov.taxRatePct : null,
+      notes: clampStr(ov.notes, 240, ''),
       createdAt: now,
       updatedAt: now,
     });
@@ -516,6 +571,51 @@ export async function deleteCloudPriceAlert(uid: string, alertId: string): Promi
   const path = `users/${uid}/priceAlerts/${id}`;
   try {
     await deleteDoc(doc(db, 'users', uid, 'priceAlerts', id));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function upsertCloudCorporateEventOverride(
+  uid: string,
+  ov: CorporateEventOverride,
+): Promise<void> {
+  const id = sanitizeDocId(ov.id);
+  const path = `users/${uid}/corporateEventOverrides/${id}`;
+  const ref = doc(db, 'users', uid, 'corporateEventOverrides', id);
+  try {
+    const snap = await getDoc(ref);
+    const existingCreated = snap.exists() ? snap.data().createdAt : null;
+    await setDoc(ref, {
+      ownerId: uid,
+      eventKey: clampStr(ov.eventKey, 96, id),
+      ticker: clampStr(ov.ticker, 24, 'ITUB4'),
+      kind: ov.kind,
+      action: ov.action,
+      exDate: clampStr(ov.exDate, 10, '2026-01-01'),
+      paymentDate: ov.paymentDate ? clampStr(ov.paymentDate, 10) : null,
+      amountPerShare: typeof ov.amountPerShare === 'number' ? ov.amountPerShare : null,
+      totalOverrideBrl: typeof ov.totalOverrideBrl === 'number' ? ov.totalOverrideBrl : null,
+      numerator: typeof ov.numerator === 'number' ? ov.numerator : null,
+      denominator: typeof ov.denominator === 'number' ? ov.denominator : null,
+      taxRatePct: typeof ov.taxRatePct === 'number' ? ov.taxRatePct : null,
+      notes: clampStr(ov.notes, 240, ''),
+      createdAt: existingCreated || serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteCloudCorporateEventOverride(
+  uid: string,
+  overrideId: string,
+): Promise<void> {
+  const id = sanitizeDocId(overrideId);
+  const path = `users/${uid}/corporateEventOverrides/${id}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'corporateEventOverrides', id));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
   }

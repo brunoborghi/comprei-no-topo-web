@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { ASSET_CLASSES, formatBrl } from '../data/syntheticData';
+import { apiFetch } from '../services/apiClient';
 import {
   buildHeuristicProposal,
   buildPreviewRowsFromProposal,
@@ -172,6 +173,7 @@ export function ImportExportModal({
     'all' | Exclude<ImportSheetCategory, 'ignore'>
   >('all');
   const [rowSearch, setRowSearch] = useState('');
+  const [consolidateWithMarket, setConsolidateWithMarket] = useState(true);
 
   // Export state
   const [csvScope, setCsvScope] = useState<'posicoes' | 'extrato' | 'proventos'>('posicoes');
@@ -207,6 +209,7 @@ export function ImportExportModal({
     setCategoryFilter('all');
     setRowSearch('');
     setNativeMode('merge');
+    setConsolidateWithMarket(true);
     if (fileInputRef.current) fileInputRef.current.value = '';
   }, []);
 
@@ -232,7 +235,7 @@ export function ImportExportModal({
       const controller = new AbortController();
       const timeoutId = window.setTimeout(() => controller.abort(), 25000);
       try {
-        const res = await fetch('/api/ai/analyze-import', {
+        const res = await apiFetch('/api/ai/analyze-import', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           signal: controller.signal,
@@ -471,7 +474,11 @@ export function ImportExportModal({
 
     const activeRows = previewRows.filter((r) => r.action !== 'ignorar');
     if (activeRows.length === 0) return;
-    onCommitImport({ rows: activeRows, nativeBackup: null });
+    onCommitImport({
+      rows: activeRows,
+      nativeBackup: null,
+      consolidateWithMarket,
+    });
     resetImportState();
     onClose();
   };
@@ -1008,6 +1015,27 @@ export function ImportExportModal({
                           })}
                         </div>
                       )}
+
+                      {/* Auto-consolidation with Market Data Toggle (Transaction-Only Workflow) */}
+                      <div className="rounded-[12px] border border-[var(--cnt-primary)]/35 bg-[var(--cnt-primary)]/8 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="text-xs font-semibold text-[var(--cnt-text-primary)]">
+                            Consolidar automaticamente com a base de mercado (Apenas transações)
+                          </div>
+                          <p className="text-[11px] text-[var(--cnt-text-secondary)] leading-relaxed">
+                            Você só precisa subir compras e vendas: o Comprei no Topo busca cotações, logos, desdobramentos/bonificações e proventos de toda a B3, EUA e Cripto automaticamente.
+                          </p>
+                        </div>
+                        <label className="inline-flex items-center gap-2 text-xs font-semibold text-[var(--cnt-text-primary)] cursor-pointer select-none shrink-0">
+                          <input
+                            type="checkbox"
+                            checked={consolidateWithMarket}
+                            onChange={(e) => setConsolidateWithMarket(e.target.checked)}
+                            className="accent-[var(--cnt-primary)] w-4 h-4 cursor-pointer"
+                          />
+                          <span>{consolidateWithMarket ? 'Ativado' : 'Desativado'}</span>
+                        </label>
+                      </div>
 
                       {/* Summary Counters & Filters */}
                       <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">

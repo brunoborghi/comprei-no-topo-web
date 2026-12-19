@@ -1,23 +1,29 @@
 openapi: 3.1.0
 info:
   title: Comprei no Topo — Shared Cloud Run Backend API
-  version: 2.3.0
+  version: 2.5.0
   description: >
-    API REST Express hospedada no Cloud Run e compartilhada 1:1 entre o protótipo Web
-    (AI Studio) e o app Flutter (Android, iOS e Web via Google Antigravity).
-    Concentra dados ao vivo de mercado (Yahoo/Brapi/RSS) e orquestração resiliente da
-    API Gemini (custo zero com circuit breaker de 7s e fallback automático).
+    API REST compartilhada 1:1 entre o protótipo Web (AI Studio), o app Flutter
+    (Android, iOS e Web) e os runtimes Node.js (Preview) e .NET 10 (Cloud Run).
+    Todas as rotas de mercado, logos e IA exigem autenticação via OAuth 2.0 PKCE
+    ou Firebase Auth Bearer JWT com verificação obrigatória de e-mail na allowlist.
 servers:
   - url: https://your-cloud-run-service.run.app
-    description: Produção Cloud Run (substituir pela URL publicada)
+    description: Produção Cloud Run (Node.js ou .NET 10)
   - url: http://127.0.0.1:3000
     description: Servidor local de desenvolvimento
+
+security:
+  - oauth2Pkce: [market:read, portfolio:read, ai:analyze]
+  - bearerAuth: []
 
 paths:
   /api/health:
     get:
       operationId: getHealth
-      summary: Health-check do serviço Cloud Run
+      tags: [Sistema]
+      security: []
+      summary: Health-check público do serviço Cloud Run
       responses:
         '200':
           description: Serviço operacional
@@ -25,13 +31,108 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [status, service, version, aiConfigured, timestamp]
+                required: [status, service, version, authMode, aiConfigured, brapiTokenConfigured, timestamp]
                 properties:
                   status: { type: string, example: ok }
                   service: { type: string, example: comprei-no-topo-api }
-                  version: { type: string, example: 2.3.0 }
+                  version: { type: string, example: 2.5.0 }
+                  authMode: { type: string, example: oauth2-pkce+firebase-oidc-allowlist }
+                  scalarUrl: { type: string, example: /scalar }
                   aiConfigured: { type: boolean }
+                  brapiTokenConfigured: { type: boolean }
                   timestamp: { type: string, format: date-time }
+
+  /api/auth/me:
+    get:
+      operationId: getAuthenticatedInvestor
+      tags: [Autenticação]
+      summary: Valida o token Bearer (Firebase OIDC ou OAuth 2.0 PKCE) e confirma autorização na allowlist
+      responses:
+        '200':
+          description: Sessão autenticada e autorizada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthMeResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /api/oauth/authorize:
+    get:
+      operationId: oauthAuthorize
+      tags: [Autenticação]
+      security: []
+      summary: Endpoint OAuth 2.0 Authorization Code + PKCE (S256) utilizado pelo Scalar Sandbox
+      parameters:
+        - name: response_type
+          in: query
+          required: true
+          schema: { type: string, enum: [code] }
+        - name: client_id
+          in: query
+          required: true
+          schema: { type: string, example: scalar-sandbox }
+        - name: redirect_uri
+          in: query
+          required: true
+          schema: { type: string, format: uri }
+        - name: code_challenge
+          in: query
+          required: true
+          schema: { type: string }
+        - name: code_challenge_method
+          in: query
+          required: true
+          schema: { type: string, enum: [S256] }
+        - name: state
+          in: query
+          required: false
+          schema: { type: string }
+        - name: scope
+          in: query
+          required: false
+          schema: { type: string, default: 'market:read portfolio:read ai:analyze' }
+      responses:
+        '200':
+          description: Tela de consentimento OAuth 2.0 com login Google (Firebase Auth)
+          content:
+            text/html:
+              schema: { type: string }
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /api/oauth/token:
+    post:
+      operationId: oauthExchangeToken
+      tags: [Autenticação]
+      security: []
+      summary: Troca o Authorization Code + PKCE code_verifier por um Bearer Access Token JWT
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [grant_type, code, client_id, redirect_uri, code_verifier]
+              properties:
+                grant_type: { type: string, enum: [authorization_code] }
+                code: { type: string }
+                client_id: { type: string }
+                redirect_uri: { type: string }
+                code_verifier: { type: string }
+      responses:
+        '200':
+          description: Access Token OAuth 2.0 emitido
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuthTokenResponse'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
 
   /api/market/quotes:
     get:
@@ -98,15 +199,21 @@ paths:
   /api/market/search:
     get:
       operationId: searchMarketSymbols
-      summary: Busca de símbolos de bolsa (B3 e Global)
+      summary: Busca unificada universal (B3 completa via Brapi + EUA/ETFs/Cripto via Yahoo)
       parameters:
         - name: q
           in: query
           required: true
           schema: { type: string }
+        - name: market
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [todos, acoes, fiis, etfs, bdrs, eua, cripto]
       responses:
         '200':
-          description: Lista deduplicada de até 8 símbolos
+          description: Lista deduplicada de símbolos com metadados de mercado
           content:
             application/json:
               schema:
@@ -116,6 +223,110 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/MarketSearchItem'
+                  brapiTokenConfigured: { type: boolean }
+
+  /api/market/catalog:
+    get:
+      operationId: getMarketCatalog
+      summary: Catálogo aberto paginado (B3 Ações, FIIs, ETFs, BDRs + EUA + Cripto)
+      parameters:
+        - name: market
+          in: query
+          schema:
+            type: string
+            enum: [todos, acoes, fiis, etfs, bdrs, eua, cripto]
+            default: todos
+        - name: search
+          in: query
+          schema: { type: string }
+        - name: sector
+          in: query
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 60, default: 40 }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 25, default: 1 }
+      responses:
+        '200':
+          description: Página do catálogo universal com filtros setoriais
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MarketSearchItem'
+                  totalCount: { type: integer }
+                  sectors:
+                    type: array
+                    items: { type: string }
+                  brapiTokenConfigured: { type: boolean }
+                  fetchedAt: { type: string, format: date-time }
+
+  /api/market/profile/{ticker}:
+    get:
+      operationId: getMarketAssetProfile
+      summary: Perfil dinâmico sob demanda (Raio-X instantâneo) para qualquer ticker B3, EUA ou Cripto
+      parameters:
+        - name: ticker
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[A-Za-z0-9.^=-]{1,18}$'
+      responses:
+        '200':
+          description: Perfil completo com preço, fundamentos disponíveis, sparkline, DY 12m e histórico de eventos
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DynamicAssetProfile'
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /api/market/events:
+    get:
+      operationId: getMarketCorporateEvents
+      summary: Histórico real em lote de proventos (dividendos/JCP/rendimentos) e splits/bonificações (até 35 tickers)
+      parameters:
+        - name: tickers
+          in: query
+          required: true
+          description: Lista separada por vírgulas (ex. ITUB4,HGLG11,AAPL)
+          schema: { type: string }
+        - name: range
+          in: query
+          schema:
+            type: string
+            enum: [1y, 2y, 5y, 10y, max]
+            default: 5y
+      responses:
+        '200':
+          description: Mapa de eventos corporativos ordenados por ticker
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  eventsByTicker:
+                    type: object
+                    additionalProperties:
+                      type: array
+                      items:
+                        $ref: '#/components/schemas/CorporateEvent'
+                  tickersCount: { type: integer }
+                  totalEvents: { type: integer }
+                  range: { type: string }
+                  brapiTokenConfigured: { type: boolean }
+                  fetchedAt: { type: string, format: date-time }
+        '400':
+          $ref: '#/components/responses/ErrorResponse'
 
   /api/market/logo/{ticker}:
     get:
@@ -371,6 +582,64 @@ components:
         name: { type: string }
         exchange: { type: string }
         quoteType: { type: string }
+        assetClass: { type: string }
+        currency: { type: string, enum: [BRL, USD] }
+        sector: { type: string }
+        price: { type: [number, 'null'] }
+        changePct: { type: [number, 'null'] }
+        volume: { type: [number, 'null'] }
+        source: { type: string, enum: [brapi, yahoo, preset] }
+
+    CorporateEvent:
+      type: object
+      required: [id, ticker, kind, exDate, currency, label, source]
+      properties:
+        id: { type: string }
+        ticker: { type: string }
+        kind: { type: string, enum: [dividend, jcp, split, bonus] }
+        exDate: { type: string, format: date }
+        paymentDate: { type: [string, 'null'] }
+        amountPerShare: { type: [number, 'null'] }
+        numerator: { type: [number, 'null'] }
+        denominator: { type: [number, 'null'] }
+        currency: { type: string, enum: [BRL, USD] }
+        label: { type: string }
+        source: { type: string, enum: [yahoo, brapi] }
+
+    DynamicAssetProfile:
+      type: object
+      required: [ticker, name, assetClass, sector, exchange, currency, price, sparkline, dy12m, annualDps5y, fundamentals, events, source, brapiEnhanced, fetchedAt]
+      properties:
+        ticker: { type: string }
+        name: { type: string }
+        assetClass: { type: string }
+        sector: { type: string }
+        exchange: { type: string }
+        currency: { type: string, enum: [BRL, USD] }
+        price: { type: number }
+        changePct: { type: [number, 'null'] }
+        sparkline: { type: array, items: { type: number } }
+        fiftyTwoWeekHigh: { type: [number, 'null'] }
+        fiftyTwoWeekLow: { type: [number, 'null'] }
+        dy12m: { type: [number, 'null'] }
+        annualDps5y: { type: array, items: { type: number } }
+        fundamentals:
+          type: object
+          properties:
+            pl: { type: [number, 'null'] }
+            pvp: { type: [number, 'null'] }
+            lpa: { type: [number, 'null'] }
+            vpa: { type: [number, 'null'] }
+            valorMercadoBi: { type: [number, 'null'] }
+            liquidezMediaM: { type: [number, 'null'] }
+            roePct: { type: [number, 'null'] }
+            dividendYieldPct: { type: [number, 'null'] }
+        events:
+          type: array
+          items: { $ref: '#/components/schemas/CorporateEvent' }
+        source: { type: string, enum: [yahoo, brapi, hybrid] }
+        brapiEnhanced: { type: boolean }
+        fetchedAt: { type: string, format: date-time }
 
     NewsItem:
       type: object
@@ -430,3 +699,49 @@ components:
               defaultAssetClass: { type: string }
               defaultTransactionType: { type: string }
               columnMap: { type: object }
+
+    AuthMeResponse:
+      type: object
+      required: [authenticated, authorized, uid, email, name, authProvider, scopes]
+      properties:
+        authenticated: { type: boolean }
+        authorized: { type: boolean }
+        uid: { type: string }
+        email: { type: string, format: email }
+        name: { type: string }
+        picture: { type: [string, 'null'] }
+        authProvider: { type: string, enum: [firebase_oidc, oauth2_pkce] }
+        scopes:
+          type: array
+          items: { type: string }
+        serverRuntime: { type: string, example: node-express }
+        serverVersion: { type: string, example: 2.5.0 }
+        scalarUrl: { type: string, example: /scalar }
+
+    OAuthTokenResponse:
+      type: object
+      required: [access_token, token_type, expires_in, scope]
+      properties:
+        access_token: { type: string }
+        token_type: { type: string, example: Bearer }
+        expires_in: { type: integer, example: 3600 }
+        scope: { type: string }
+
+  securitySchemes:
+    oauth2Pkce:
+      type: oauth2
+      description: Fluxo OAuth 2.0 Authorization Code + PKCE (S256) respaldado pelo Firebase Auth e lista de e-mails autorizados.
+      flows:
+        authorizationCode:
+          authorizationUrl: /api/oauth/authorize
+          tokenUrl: /api/oauth/token
+          scopes:
+            market:read: Consultar cotações, velas, catálogo, eventos corporativos, notícias e logos
+            portfolio:read: Consultar identidade autenticada e dados da carteira
+            portfolio:write: Sincronizar e alterar dados da carteira
+            ai:analyze: Executar análises fundamentalistas, briefing diário e importação inteligente via Gemini
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Cole um Firebase Auth ID Token (RS256) ou Access Token OAuth 2.0 PKCE (HS256) de um e-mail autorizado.

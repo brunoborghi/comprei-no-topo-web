@@ -8,6 +8,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { apiFetch } from '../services/apiClient';
 import {
   AlertCircle,
   ArrowLeft,
@@ -40,14 +41,18 @@ import {
   computeValuation,
   getEffectivePrice,
 } from '../data/marketUniverse';
+import { deriveBrandIdentity, dynamicProfileToMarketSecurity } from '../utils/corporateEventsEngine';
 import { computeEffectiveAnnualRatePct, formatYieldCurveLabel } from '../utils/yieldCurve';
 import type {
   ActiveFilterChip,
   AiAssetAnalysis,
   Asset,
   AssetClass,
+  CorporateEvent,
   DensityMode,
+  DynamicAssetProfile,
   LiveQuoteEntry,
+  MarketSearchItem,
   MarketSecurity,
   Transaction,
   TransactionType,
@@ -79,6 +84,11 @@ export function AtivosView({
   assets,
   transactions,
   liveQuotes,
+  dynamicProfiles = {},
+  loadingProfileTicker = null,
+  failedProfileTickers = {},
+  onEnsureDynamicProfile,
+  corporateEventsByTicker = {},
   selectedTicker,
   onSelectTicker,
   compareTickers,
@@ -94,6 +104,11 @@ export function AtivosView({
   assets: Asset[];
   transactions: Transaction[];
   liveQuotes: Record<string, LiveQuoteEntry>;
+  dynamicProfiles?: Record<string, DynamicAssetProfile>;
+  loadingProfileTicker?: string | null;
+  failedProfileTickers?: Record<string, boolean>;
+  onEnsureDynamicProfile?: (ticker: string, force?: boolean) => Promise<DynamicAssetProfile | null>;
+  corporateEventsByTicker?: Record<string, CorporateEvent[]>;
   selectedTicker: string | null;
   onSelectTicker: (ticker: string | null) => void;
   compareTickers: string[];
@@ -110,19 +125,67 @@ export function AtivosView({
   const [classFilter, setClassFilter] = useState<ClassFilter>('Todos');
   const [onlyDiscounted, setOnlyDiscounted] = useState(false);
   const [search, setSearch] = useState('');
+  const [remoteSearchItems, setRemoteSearchItems] = useState<MarketSearchItem[]>([]);
+  const [remoteSearchLoading, setRemoteSearchLoading] = useState(false);
   const isMobile = viewportMode === 'mobile';
 
   const ownedMap = useMemo(
-    () => Object.fromEntries(assets.map((a) => [a.ticker, a])),
+    () => Object.fromEntries(assets.map((a) => [a.ticker.toUpperCase(), a])),
     [assets],
   );
 
-  // If user selected a market ticker outside their portfolio (e.g. from Screener or Cmd+K), show it smoothly
+  const normalizedSelectedTicker = selectedTicker
+    ? selectedTicker.trim().toUpperCase().replace(/\.SA$/i, '')
+    : null;
+
+  // Trigger on-demand profile fetch when selecting a ticker outside the curated universe
   React.useEffect(() => {
-    if (selectedTicker && !ownedMap[selectedTicker]) {
-      setListScope('mercado');
+    if (!normalizedSelectedTicker) return;
+    const isKnown = MARKET_UNIVERSE.some((s) => s.ticker.toUpperCase() === normalizedSelectedTicker);
+    const isCustom = Boolean(
+      ownedMap[normalizedSelectedTicker]?.customProductId ||
+        ownedMap[normalizedSelectedTicker]?.assetClass === 'Previdência / Outros',
+    );
+    if (
+      !isKnown &&
+      !isCustom &&
+      !dynamicProfiles[normalizedSelectedTicker] &&
+      !failedProfileTickers[normalizedSelectedTicker] &&
+      onEnsureDynamicProfile
+    ) {
+      void onEnsureDynamicProfile(normalizedSelectedTicker);
     }
-  }, [selectedTicker, ownedMap]);
+  }, [normalizedSelectedTicker, ownedMap, dynamicProfiles, failedProfileTickers, onEnsureDynamicProfile]);
+
+  // Live universal search in sidebar when typing >= 2 chars
+  React.useEffect(() => {
+    const q = search.trim();
+    if (q.length < 2) {
+      setRemoteSearchItems([]);
+      setRemoteSearchLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      setRemoteSearchLoading(true);
+      apiFetch(`/api/market/search?q=${encodeURIComponent(q)}`, { signal: controller.signal })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((json: { items?: MarketSearchItem[]; results?: MarketSearchItem[] } | null) => {
+          const list = Array.isArray(json?.items)
+            ? json.items
+            : Array.isArray(json?.results)
+              ? json.results
+              : [];
+          setRemoteSearchItems(list.slice(0, 8));
+        })
+        .catch(() => {})
+        .finally(() => setRemoteSearchLoading(false));
+    }, 260);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [search]);
 
   const clearFilters = () => {
     setSearch('');
@@ -149,62 +212,79 @@ export function AtivosView({
     return list;
   }, [classFilter, onlyDiscounted]);
 
-  // Build lightweight synthetic MarketSecurity entries for custom products (Previdência / Outros)
-  const allSecurities = useMemo<MarketSecurity[]>(() => {
-    const knownTickers = new Set(MARKET_UNIVERSE.map((s) => s.ticker));
-    const customAsSecurities: MarketSecurity[] = assets
-      .filter((a) => !knownTickers.has(a.ticker))
-      .map((a) => ({
-        id: a.id,
-        ticker: a.ticker,
-        name: a.name,
-        assetClass: a.assetClass,
-        sector: a.sector,
-        currency: 'BRL',
-        referencePrice: a.currentPrice,
-        fxRate: 1,
-        brandCode: a.brandCode,
-        brandBg: a.brandBg,
-        brandFg: a.brandFg,
-        sparkline: a.sparkline,
-        beta: 0.2,
-        annualVolatilityPct: 3.2,
-        correlationGroup: 'rf_br',
-        fundamentals: {
-          pl: null,
-          pvp: null,
-          evEbitda: null,
-          psr: null,
-          lpa: null,
-          vpa: null,
-          dy12m: null,
-          payoutPct: null,
-          roePct: null,
-          roicPct: null,
-          roaPct: null,
-          margemBrutaPct: null,
-          margemEbitdaPct: null,
-          margemLiquidaPct: null,
-          divLiqEbitda: null,
-          divLiqPl: null,
-          liquidezCorrente: null,
-          cagrReceita5aPct: null,
-          cagrLucro5aPct: null,
-          valorMercadoBi: null,
-          liquidezMediaM: null,
-        },
-        dre5y: [],
-        annualDps5y: [],
-      }));
-    return [...MARKET_UNIVERSE, ...customAsSecurities];
-  }, [assets]);
+  // Sidebar securities strictly include curated universe + user's owned assets (never polluted by random market previews)
+  const sidebarSecurities = useMemo<MarketSecurity[]>(() => {
+    const usdRate = liveQuotes['USDBRL=X']?.price || 5.65;
+    const byTicker = new Map<string, MarketSecurity>();
+    for (const s of MARKET_UNIVERSE) {
+      byTicker.set(s.ticker.toUpperCase(), s);
+    }
+    for (const a of assets) {
+      const upper = a.ticker.toUpperCase();
+      if (!byTicker.has(upper)) {
+        const dyn = dynamicProfiles[upper];
+        if (dyn) {
+          byTicker.set(upper, dynamicProfileToMarketSecurity(dyn, usdRate));
+        } else {
+          byTicker.set(upper, {
+            id: a.id,
+            ticker: upper,
+            name: a.name,
+            assetClass: a.assetClass,
+            sector: a.sector,
+            currency: a.currency,
+            referencePrice: a.currentPrice,
+            fxRate: a.fxRate,
+            brandCode: a.brandCode,
+            brandBg: a.brandBg,
+            brandFg: a.brandFg,
+            sparkline: a.sparkline,
+            beta: a.assetClass === 'Previdência / Outros' ? 0.2 : 1.0,
+            annualVolatilityPct: a.assetClass === 'Previdência / Outros' ? 3.2 : 24,
+            correlationGroup:
+              a.assetClass === 'Previdência / Outros'
+                ? 'rf_br'
+                : a.currency === 'USD'
+                  ? 'us_broad'
+                  : 'industria',
+            fundamentals: {
+              pl: null,
+              pvp: null,
+              evEbitda: null,
+              psr: null,
+              lpa: null,
+              vpa: null,
+              dy12m: a.dy12m,
+              payoutPct: null,
+              roePct: null,
+              roicPct: null,
+              roaPct: null,
+              margemBrutaPct: null,
+              margemEbitdaPct: null,
+              margemLiquidaPct: null,
+              divLiqEbitda: null,
+              divLiqPl: null,
+              liquidezCorrente: null,
+              cagrReceita5aPct: null,
+              cagrLucro5aPct: null,
+              valorMercadoBi: null,
+              liquidezMediaM: null,
+            },
+            dre5y: [],
+            annualDps5y: [],
+          });
+        }
+      }
+    }
+    return Array.from(byTicker.values());
+  }, [assets, dynamicProfiles, liveQuotes]);
 
   const listItems = useMemo(() => {
     const q = search.trim().toLowerCase();
     const pool =
       listScope === 'carteira'
-        ? allSecurities.filter((s) => Boolean(ownedMap[s.ticker]))
-        : allSecurities;
+        ? sidebarSecurities.filter((s) => Boolean(ownedMap[s.ticker.toUpperCase()]))
+        : sidebarSecurities;
 
     return pool.filter((s) => {
       if (classFilter !== 'Todos' && s.assetClass !== classFilter) return false;
@@ -225,18 +305,47 @@ export function AtivosView({
         s.sector.toLowerCase().includes(q)
       );
     });
-  }, [allSecurities, classFilter, listScope, liveQuotes, onlyDiscounted, ownedMap, search]);
+  }, [sidebarSecurities, classFilter, listScope, liveQuotes, onlyDiscounted, ownedMap, search]);
 
   const activeSecurity = useMemo<MarketSecurity | null>(() => {
-    if (selectedTicker) {
-      const exact = allSecurities.find((s) => s.ticker === selectedTicker);
-      if (exact) return exact;
+    const usdRate = liveQuotes['USDBRL=X']?.price || 5.65;
+    if (normalizedSelectedTicker) {
+      const fromSidebar = sidebarSecurities.find(
+        (s) => s.ticker.toUpperCase() === normalizedSelectedTicker,
+      );
+      if (fromSidebar) return fromSidebar;
+      const fromDynamic = dynamicProfiles[normalizedSelectedTicker];
+      if (fromDynamic) return dynamicProfileToMarketSecurity(fromDynamic, usdRate);
+      // NEVER silently fall back to listItems[0] when a specific ticker was requested
+      return null;
     }
     if (!isMobile) {
-      return listItems[0] || allSecurities[0] || null;
+      return listItems[0] || sidebarSecurities[0] || null;
     }
     return null;
-  }, [allSecurities, isMobile, listItems, selectedTicker]);
+  }, [dynamicProfiles, isMobile, listItems, liveQuotes, normalizedSelectedTicker, sidebarSecurities]);
+
+  const isSelectedFailed =
+    Boolean(normalizedSelectedTicker) &&
+    !activeSecurity &&
+    Boolean(failedProfileTickers[normalizedSelectedTicker!]);
+
+  const isSelectedLoading =
+    Boolean(normalizedSelectedTicker) &&
+    !activeSecurity &&
+    !isSelectedFailed &&
+    (loadingProfileTicker?.toUpperCase() === normalizedSelectedTicker || true);
+
+  const remoteSuggestions = useMemo(() => {
+    if (search.trim().length < 2) return [];
+    const localSet = new Set(listItems.map((s) => s.ticker.toUpperCase()));
+    return remoteSearchItems
+      .filter((r) => {
+        const cleanTk = (r.displayTicker || r.symbol).replace(/\.SA$/i, '').toUpperCase();
+        return !localSet.has(cleanTk);
+      })
+      .slice(0, 6);
+  }, [listItems, remoteSearchItems, search]);
 
   // Mobile Drill-In Mode
   if (isMobile && activeSecurity) {
@@ -253,9 +362,15 @@ export function AtivosView({
 
         <SecurityRaioXPane
           security={activeSecurity}
-          ownedAsset={ownedMap[activeSecurity.ticker] || null}
+          ownedAsset={ownedMap[activeSecurity.ticker.toUpperCase()] || null}
           transactions={transactions.filter((tx) => tx.ticker === activeSecurity.ticker)}
           liveQuotes={liveQuotes}
+          corporateEvents={
+            corporateEventsByTicker[activeSecurity.ticker.toUpperCase()] ||
+            dynamicProfiles[activeSecurity.ticker.toUpperCase()]?.events ||
+            []
+          }
+          isOnDemand={Boolean(dynamicProfiles[activeSecurity.ticker.toUpperCase()])}
           isCompared={compareTickers.includes(activeSecurity.ticker)}
           onToggleCompare={() => onToggleCompare(activeSecurity.ticker)}
           onQuickCreateAlert={() => onQuickCreateAlert(activeSecurity.ticker)}
@@ -309,7 +424,7 @@ export function AtivosView({
                   : 'text-[var(--cnt-text-secondary)] hover:text-[var(--cnt-text-primary)]'
               }`}
             >
-              Mercado ({MARKET_UNIVERSE.length})
+              Mercado ({sidebarSecurities.length}+)
             </button>
           </div>
 
@@ -387,9 +502,16 @@ export function AtivosView({
         </div>
 
         <div className="divide-y divide-[var(--cnt-border-subtle)] max-h-[calc(100vh-290px)] overflow-y-auto">
-          {listItems.length === 0 ? (
-            <div className="py-10 px-4 text-center text-sm text-[var(--cnt-text-secondary)]">
-              Nenhum ativo encontrado.
+          {listItems.length === 0 && remoteSuggestions.length === 0 ? (
+            <div className="py-10 px-4 text-center text-sm text-[var(--cnt-text-secondary)] space-y-2">
+              {remoteSearchLoading ? (
+                <div className="inline-flex items-center gap-2 text-xs">
+                  <Loader2 className="w-4 h-4 animate-spin text-[var(--cnt-accent)]" />
+                  <span>Buscando &ldquo;{search.trim()}&rdquo; na B3, EUA e Cripto...</span>
+                </div>
+              ) : (
+                <div>Nenhum ativo encontrado.</div>
+              )}
             </div>
           ) : (
             listItems.map((sec) => {
@@ -417,6 +539,7 @@ export function AtivosView({
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
                     <CntAssetLogo
+                      ticker={sec.ticker}
                       code={sec.brandCode}
                       bg={sec.brandBg}
                       fg={sec.brandFg}
@@ -483,23 +606,114 @@ export function AtivosView({
               );
             })
           )}
+
+          {/* Live universal market results when searching */}
+          {remoteSuggestions.length > 0 && (
+            <div className="bg-[var(--cnt-elevated)]/25">
+              <div className="px-3.5 py-2 text-[10px] font-semibold uppercase tracking-wider text-[var(--cnt-text-secondary)] flex items-center justify-between">
+                <span>Busca Global (B3 · EUA · Cripto)</span>
+                {remoteSearchLoading && <Loader2 className="w-3 h-3 animate-spin" />}
+              </div>
+              {remoteSuggestions.map((item) => {
+                const sym = (item.displayTicker || item.symbol).replace(/\.SA$/i, '').toUpperCase();
+                const brand = deriveBrandIdentity(sym);
+                return (
+                  <button
+                    key={`rem-${sym}`}
+                    type="button"
+                    onClick={() => onSelectTicker(sym)}
+                    className="w-full text-left px-3.5 py-2.5 flex items-center justify-between gap-2.5 hover:bg-[var(--cnt-elevated)]/70 transition-colors cursor-pointer border-t border-[var(--cnt-border-subtle)]"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <CntAssetLogo
+                        ticker={sym}
+                        code={brand.brandCode}
+                        bg={brand.brandBg}
+                        fg={brand.brandFg}
+                        size="sm"
+                      />
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-[var(--cnt-text-primary)] truncate">
+                          {sym}
+                        </div>
+                        <div className="text-xs text-[var(--cnt-text-secondary)] truncate">
+                          {item.name}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="text-[11px] font-semibold text-[var(--cnt-accent)]">
+                        Abrir Raio-X
+                      </div>
+                      <div className="text-[10px] text-[var(--cnt-text-secondary)]">
+                        {item.assetClass || item.exchange}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
 
-      {/* RIGHT PANE: FULL RAIO-X FUNDAMENTALISTA */}
-      {!isMobile && activeSecurity && (
+      {/* RIGHT PANE: FULL RAIO-X FUNDAMENTALISTA OR ON-DEMAND LOADER / RETRY */}
+      {!isMobile && isSelectedFailed && normalizedSelectedTicker ? (
+        <div className="rounded-[18px] bg-[var(--cnt-card)] border border-[var(--cnt-border-subtle)] p-10 text-center space-y-3">
+          <div className="text-sm font-semibold text-[var(--cnt-text-primary)]">
+            Não foi possível carregar o Raio-X de {normalizedSelectedTicker}
+          </div>
+          <p className="text-xs text-[var(--cnt-text-secondary)] max-w-md mx-auto">
+            O provedor de mercado não retornou cotações suficientes para este código agora. Você pode tentar novamente ou abrir diretamente o gráfico ao vivo.
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+            {onEnsureDynamicProfile && (
+              <button
+                type="button"
+                onClick={() => void onEnsureDynamicProfile(normalizedSelectedTicker, true)}
+                className="min-h-[38px] px-4 rounded-[10px] bg-[var(--cnt-primary)] text-white text-xs font-semibold cursor-pointer"
+              >
+                Tentar novamente
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onOpenLiveChart(normalizedSelectedTicker)}
+              className="min-h-[38px] px-4 rounded-[10px] border border-[var(--cnt-border-subtle)] text-xs font-semibold text-[var(--cnt-text-primary)] cursor-pointer"
+            >
+              Abrir Gráfico ao Vivo
+            </button>
+          </div>
+        </div>
+      ) : !isMobile && isSelectedLoading ? (
+        <div className="rounded-[18px] bg-[var(--cnt-card)] border border-[var(--cnt-border-subtle)] p-10 text-center space-y-3">
+          <Loader2 className="w-7 h-7 text-[var(--cnt-accent)] animate-spin mx-auto" />
+          <div className="text-sm font-semibold text-[var(--cnt-text-primary)]">
+            Montando Raio-X sob demanda de {normalizedSelectedTicker}...
+          </div>
+          <p className="text-xs text-[var(--cnt-text-secondary)] max-w-md mx-auto">
+            Consultando cotação ao vivo, histórico de 5 anos de proventos, desdobramentos e indicadores disponíveis no mercado.
+          </p>
+        </div>
+      ) : !isMobile && activeSecurity ? (
         <SecurityRaioXPane
           security={activeSecurity}
-          ownedAsset={ownedMap[activeSecurity.ticker] || null}
+          ownedAsset={ownedMap[activeSecurity.ticker.toUpperCase()] || null}
           transactions={transactions.filter((tx) => tx.ticker === activeSecurity.ticker)}
           liveQuotes={liveQuotes}
+          corporateEvents={
+            corporateEventsByTicker[activeSecurity.ticker.toUpperCase()] ||
+            dynamicProfiles[activeSecurity.ticker.toUpperCase()]?.events ||
+            []
+          }
+          isOnDemand={Boolean(dynamicProfiles[activeSecurity.ticker.toUpperCase()])}
           isCompared={compareTickers.includes(activeSecurity.ticker)}
           onToggleCompare={() => onToggleCompare(activeSecurity.ticker)}
           onQuickCreateAlert={() => onQuickCreateAlert(activeSecurity.ticker)}
           onOpenLiveChart={() => onOpenLiveChart(activeSecurity.ticker)}
           onOpenComposer={onOpenComposer}
         />
-      )}
+      ) : null}
     </div>
   );
 }
@@ -509,6 +723,8 @@ function SecurityRaioXPane({
   ownedAsset,
   transactions,
   liveQuotes,
+  corporateEvents = [],
+  isOnDemand = false,
   isCompared,
   onToggleCompare,
   onQuickCreateAlert,
@@ -519,6 +735,8 @@ function SecurityRaioXPane({
   ownedAsset: Asset | null;
   transactions: Transaction[];
   liveQuotes: Record<string, LiveQuoteEntry>;
+  corporateEvents?: CorporateEvent[];
+  isOnDemand?: boolean;
   isCompared: boolean;
   onToggleCompare: () => void;
   onQuickCreateAlert: () => void;
@@ -559,7 +777,7 @@ function SecurityRaioXPane({
     try {
       const controller = new AbortController();
       const timeoutId = window.setTimeout(() => controller.abort(), 25000);
-      const res = await fetch('/api/ai/analyze-asset', {
+      const res = await apiFetch('/api/ai/analyze-asset', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         signal: controller.signal,
@@ -633,6 +851,7 @@ function SecurityRaioXPane({
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex items-center gap-3.5 min-w-0">
           <CntAssetLogo
+            ticker={security.ticker}
             code={security.brandCode}
             bg={security.brandBg}
             fg={security.brandFg}
@@ -792,7 +1011,9 @@ function SecurityRaioXPane({
       ) : (
         <div className="rounded-[12px] border border-dashed border-[var(--cnt-border-strong)] px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--cnt-text-secondary)]">
           <span>
-            Ativo em radar de mercado (ainda não está na sua carteira). Todos os indicadores fundamentalistas e preços-teto estão ativos.
+            {isOnDemand
+              ? 'Raio-X sob demanda carregado da base aberta de mercado (cotação, proventos e eventos corporativos reais). Indicadores não publicados na fonte grátis aparecem como N/D.'
+              : 'Ativo em radar de mercado (ainda não está na sua carteira). Todos os indicadores fundamentalistas e preços-teto estão ativos.'}
           </span>
         </div>
       )}
@@ -1361,6 +1582,69 @@ function SecurityRaioXPane({
               <strong className="text-sm text-[var(--cnt-positive)]">
                 <CntMaskedValue value={formatBrl(dividendRow.totalReceivedBrl)} placeholder="R$ •••" />
               </strong>
+            </div>
+          )}
+
+          {corporateEvents.length > 0 && (
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-semibold text-[var(--cnt-text-secondary)]">
+                  Eventos corporativos de mercado (Proventos & Splits · {corporateEvents.length})
+                </h3>
+                <span className="text-[11px] text-[var(--cnt-text-secondary)]">
+                  Sincronizado automaticamente
+                </span>
+              </div>
+              <div className="rounded-[12px] border border-[var(--cnt-border-subtle)] divide-y divide-[var(--cnt-border-subtle)] max-h-[260px] overflow-y-auto">
+                {corporateEvents.slice(0, 12).map((ev) => {
+                  const isSplitLike = ev.kind === 'split' || ev.kind === 'bonus';
+                  const kindLabel =
+                    ev.label ||
+                    (ev.kind === 'jcp'
+                      ? 'JCP'
+                      : ev.kind === 'split'
+                        ? 'Desdobramento'
+                        : ev.kind === 'bonus'
+                          ? 'Bonificação'
+                          : 'Provento');
+                  const ratioDisplay =
+                    ev.splitRatio ||
+                    (ev.numerator && ev.denominator ? `${ev.numerator}:${ev.denominator}` : '—');
+                  return (
+                    <div
+                      key={ev.id}
+                      className="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`font-semibold ${
+                              isSplitLike
+                                ? 'text-[var(--cnt-accent)]'
+                                : 'text-[var(--cnt-text-primary)]'
+                            }`}
+                          >
+                            {kindLabel}
+                          </span>
+                          <span className="text-[var(--cnt-text-secondary)] tnum">
+                            Data-com {formatDateBr(ev.exDate)}
+                          </span>
+                        </div>
+                        {ev.paymentDate && (
+                          <div className="text-[11px] text-[var(--cnt-text-secondary)] tnum">
+                            Pagamento: {formatDateBr(ev.paymentDate)}
+                          </div>
+                        )}
+                      </div>
+                      <div className="text-right shrink-0 tnum font-semibold text-[var(--cnt-text-primary)]">
+                        {isSplitLike
+                          ? ratioDisplay
+                          : formatCurrency(ev.amountPerShare || 0, ev.currency)}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           )}
 

@@ -88,7 +88,7 @@
         },
         "assetClass": {
           "type": "string",
-          "enum": ["Ações BR", "FIIs", "Stocks EUA", "Tesouro", "Renda Fixa", "Previdência / Outros"],
+          "enum": ["Ações BR", "FIIs", "ETFs", "BDRs", "Stocks EUA", "Cripto", "Tesouro", "Renda Fixa", "Previdência / Outros"],
           "maxLength": 32
         },
         "sector": {
@@ -389,6 +389,82 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "CorporateEventOverride": {
+      "title": "CorporateEventOverride",
+      "description": "User manual adjustment, dismissal, or custom corporate event (dividend, JCP, split, bonus) layered over automatic market events.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "eventKey": {
+          "type": "string",
+          "maxLength": 96
+        },
+        "ticker": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["dividend", "jcp", "split", "bonus"],
+          "maxLength": 16
+        },
+        "action": {
+          "type": "string",
+          "enum": ["override", "ignore", "manual"],
+          "maxLength": 16
+        },
+        "exDate": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "paymentDate": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "amountPerShare": {
+          "type": "number"
+        },
+        "totalOverrideBrl": {
+          "type": "number"
+        },
+        "numerator": {
+          "type": "number"
+        },
+        "denominator": {
+          "type": "number"
+        },
+        "taxRatePct": {
+          "type": "number"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "eventKey",
+        "ticker",
+        "kind",
+        "action",
+        "exDate",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -411,6 +487,10 @@
     "/users/{userId}/priceAlerts/{alertId}": {
       "schema": { "$ref": "#/entities/PriceAlert" },
       "description": "User price and valuation ceiling alerts."
+    },
+    "/users/{userId}/corporateEventOverrides/{overrideId}": {
+      "schema": { "$ref": "#/entities/CorporateEventOverride" },
+      "description": "User manual overrides, ignores, and custom corporate events (dividends, JCP, splits, bonuses)."
     }
   }
 }

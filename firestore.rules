@@ -28,12 +28,18 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
+    function isAllowedEmail() {
+      return isVerified()
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() in ['bruno.borghi@gmail.com'];
+    }
+
     function isOwner(userId) {
-      return isSignedIn() && request.auth.uid == userId;
+      return isAllowedEmail() && request.auth.uid == userId;
     }
 
     function isVerifiedOwner(userId) {
-      return isVerified() && request.auth.uid == userId;
+      return isAllowedEmail() && request.auth.uid == userId;
     }
 
     function isOptionalString(data, field, maxLen) {
@@ -105,7 +111,7 @@ service cloud.firestore {
         && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId
         && data.ticker is string && data.ticker.size() >= 1 && data.ticker.size() <= 24
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
-        && data.assetClass is string && data.assetClass in ['Ações BR', 'FIIs', 'Stocks EUA', 'Tesouro', 'Renda Fixa', 'Previdência / Outros']
+        && data.assetClass is string && data.assetClass in ['Ações BR', 'FIIs', 'ETFs', 'BDRs', 'Stocks EUA', 'Cripto', 'Tesouro', 'Renda Fixa', 'Previdência / Outros']
         && data.sector is string && data.sector.size() >= 1 && data.sector.size() <= 80
         && data.currency is string && data.currency in ['BRL', 'USD']
         && data.quantity is number && data.quantity >= 0
@@ -197,6 +203,32 @@ service cloud.firestore {
         && data.targetValue is number && data.targetValue >= 0
         && data.note is string && data.note.size() <= 200
         && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCorporateEventOverride(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'eventKey', 'ticker', 'kind', 'action', 'exDate', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'eventKey', 'ticker', 'kind', 'action', 'exDate', 'paymentDate',
+          'amountPerShare', 'totalOverrideBrl', 'numerator', 'denominator', 'taxRatePct',
+          'notes', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId
+        && data.eventKey is string && data.eventKey.size() >= 1 && data.eventKey.size() <= 96
+        && data.ticker is string && data.ticker.size() >= 1 && data.ticker.size() <= 24
+        && data.kind is string && data.kind in ['dividend', 'jcp', 'split', 'bonus']
+        && data.action is string && data.action in ['override', 'ignore', 'manual']
+        && data.exDate is string && data.exDate.size() == 10
+        && isOptionalString(data, 'paymentDate', 10)
+        && isOptionalNumber(data, 'amountPerShare')
+        && isOptionalNumber(data, 'totalOverrideBrl')
+        && isOptionalNumber(data, 'numerator')
+        && isOptionalNumber(data, 'denominator')
+        && isOptionalNumber(data, 'taxRatePct')
+        && data.notes is string && data.notes.size() <= 240
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -316,6 +348,30 @@ service cloud.firestore {
             'ticker', 'ruleType', 'targetValue', 'note', 'active', 'updatedAt'
           ]);
         allow delete: if isValidId(userId) && isValidId(alertId) && isVerifiedOwner(userId);
+      }
+
+      // Subcollection: Corporate Event Overrides (Manual edits, ignores, or custom splits/dividends)
+      match /corporateEventOverrides/{overrideId} {
+        allow get: if isValidId(userId) && isValidId(overrideId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(overrideId)
+          && isVerifiedOwner(userId)
+          && isValidCorporateEventOverride(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && existsAfter(/databases/$(database)/documents/users/$(userId));
+        allow update: if isValidId(userId) && isValidId(overrideId)
+          && isVerifiedOwner(userId)
+          && isValidCorporateEventOverride(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'eventKey', 'ticker', 'kind', 'action', 'exDate', 'paymentDate',
+            'amountPerShare', 'totalOverrideBrl', 'numerator', 'denominator', 'taxRatePct',
+            'notes', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(overrideId) && isVerifiedOwner(userId);
       }
     }
   }

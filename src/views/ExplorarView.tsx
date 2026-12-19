@@ -1,7 +1,9 @@
 import React from 'react';
 import type {
   Asset,
+  CorporateEvent,
   DensityMode,
+  DynamicAssetProfile,
   ExplorarSubTab,
   LiveQuoteEntry,
   PriceAlert,
@@ -19,6 +21,11 @@ export function ExplorarView({
   onChangeTab,
   assets,
   liveQuotes,
+  dynamicProfiles = {},
+  loadingProfileTicker = null,
+  failedProfileTickers = {},
+  onEnsureDynamicProfile,
+  corporateEventsByTicker = {},
   compareTickers,
   onToggleCompare,
   onSetCompareTickers,
@@ -38,6 +45,11 @@ export function ExplorarView({
   onChangeTab: (tab: ExplorarSubTab) => void;
   assets: Asset[];
   liveQuotes: Record<string, LiveQuoteEntry>;
+  dynamicProfiles?: Record<string, DynamicAssetProfile>;
+  loadingProfileTicker?: string | null;
+  failedProfileTickers?: Record<string, boolean>;
+  onEnsureDynamicProfile?: (ticker: string, force?: boolean) => Promise<DynamicAssetProfile | null>;
+  corporateEventsByTicker?: Record<string, CorporateEvent[]>;
   compareTickers: string[];
   onToggleCompare: (ticker: string) => void;
   onSetCompareTickers: (next: string[]) => void;
@@ -76,6 +88,11 @@ export function ExplorarView({
         <ScreenerView
           assets={assets}
           liveQuotes={liveQuotes}
+          dynamicProfiles={dynamicProfiles}
+          loadingProfileTicker={loadingProfileTicker}
+          failedProfileTickers={failedProfileTickers}
+          onEnsureDynamicProfile={onEnsureDynamicProfile}
+          corporateEventsByTicker={corporateEventsByTicker}
           compareTickers={compareTickers}
           onToggleCompare={onToggleCompare}
           onOpenSecurity={onOpenSecurity}

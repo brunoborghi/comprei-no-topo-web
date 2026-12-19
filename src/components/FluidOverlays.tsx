@@ -10,11 +10,13 @@ import {
   CloudOff,
   Coins,
   Command,
+  Copy,
   Download,
   Eye,
   EyeOff,
   FileSpreadsheet,
   GitCompare,
+  KeyRound,
   Landmark,
   Loader2,
   LogIn,
@@ -34,6 +36,7 @@ import {
   X,
 } from 'lucide-react';
 import firebaseConfig from '../../firebase-applet-config.json';
+import { apiFetch, getActiveBearerToken } from '../services/apiClient';
 import { formatBrl, formatCurrency } from '../data/syntheticData';
 import { MARKET_UNIVERSE, getEffectivePrice } from '../data/marketUniverse';
 import {
@@ -42,14 +45,18 @@ import {
   formatYieldCurveLabel,
 } from '../utils/yieldCurve';
 import { useBodyScrollLock } from '../utils/scrollLock';
+import { deriveBrandIdentity, dynamicProfileToMarketSecurity } from '../utils/corporateEventsEngine';
 import type {
   Asset,
   AssetClass,
   CustomProduct,
   CustomProductCategory,
   DensityMode,
+  DynamicAssetProfile,
   LiveQuoteEntry,
   LocalUserProfile,
+  MarketSearchItem,
+  MarketSecurity,
   TextScaleMode,
   ThemeMode,
   Transaction,
@@ -77,6 +84,7 @@ interface CommandItem {
     | 'Carteira'
     | 'Previdência / Outros'
     | 'Mercado (Raio-X)'
+    | 'Busca Global (B3 · EUA · Cripto)'
     | 'Gráfico ao Vivo'
     | 'Seções'
     | 'Ações rápidas';
@@ -129,6 +137,8 @@ export function CntCommandBar({
 }) {
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
+  const [remoteResults, setRemoteResults] = useState<MarketSearchItem[]>([]);
+  const [remoteLoading, setRemoteLoading] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useBodyScrollLock(open);
@@ -137,9 +147,50 @@ export function CntCommandBar({
     if (open) {
       setQuery('');
       setActiveIndex(0);
+      setRemoteResults([]);
+      setRemoteLoading(false);
       setTimeout(() => inputRef.current?.focus(), 20);
     }
   }, [open]);
+
+  // Debounced live universal search across B3 (Ações, FIIs, ETFs, BDRs), US & Crypto
+  useEffect(() => {
+    if (!open) return;
+    const trimmed = query.trim();
+    if (trimmed.length < 2) {
+      setRemoteResults([]);
+      setRemoteLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      setRemoteLoading(true);
+      apiFetch(`/api/market/search?q=${encodeURIComponent(trimmed)}`, {
+        signal: controller.signal,
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((json: { items?: MarketSearchItem[]; results?: MarketSearchItem[] } | null) => {
+          const list = Array.isArray(json?.items)
+            ? json.items
+            : Array.isArray(json?.results)
+              ? json.results
+              : [];
+          setRemoteResults(list);
+        })
+        .catch(() => {
+          // Abort or transient error
+        })
+        .finally(() => {
+          setRemoteLoading(false);
+        });
+    }, 240);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [open, query]);
 
   const ownedTickers = useMemo(() => new Set(assets.map((a) => a.ticker)), [assets]);
 
@@ -354,6 +405,48 @@ export function CntCommandBar({
       },
     ];
 
+    const knownSet = new Set(MARKET_UNIVERSE.map((s) => s.ticker.toUpperCase()));
+    const remoteItems: CommandItem[] =
+      q.length >= 2
+        ? remoteResults
+            .filter((r) => {
+              const cleanTk = (r.displayTicker || r.symbol).replace(/\.SA$/i, '').toUpperCase();
+              return !knownSet.has(cleanTk);
+            })
+            .slice(0, 8)
+            .map((r) => {
+              const ticker = (r.displayTicker || r.symbol).replace(/\.SA$/i, '').toUpperCase();
+              const brand = deriveBrandIdentity(ticker);
+              const priceText =
+                typeof r.price === 'number' && r.price > 0
+                  ? ` · ${formatCurrency(r.price, r.currency || 'BRL')}`
+                  : '';
+              const chgText =
+                typeof r.changePct === 'number'
+                  ? ` (${r.changePct >= 0 ? '+' : ''}${r.changePct.toFixed(2)}%)`
+                  : '';
+              return {
+                id: `remote-${ticker}`,
+                group: 'Busca Global (B3 · EUA · Cripto)' as const,
+                label: `${ticker} — ${r.name}`,
+                subtitle: `${r.assetClass || r.quoteType} · ${r.exchange}${priceText}${chgText}`,
+                icon: (
+                  <CntAssetLogo
+                    ticker={ticker}
+                    code={brand.brandCode}
+                    bg={brand.brandBg}
+                    fg={brand.brandFg}
+                    size="sm"
+                  />
+                ),
+                onSelect: () => {
+                  onOpenSecurity(ticker);
+                  onClose();
+                },
+              };
+            })
+        : [];
+
     const liveChartQuickItem: CommandItem[] =
       q.length >= 2 && /^[a-z0-9.^=_-]{2,14}$/i.test(q)
         ? [
@@ -377,9 +470,10 @@ export function CntCommandBar({
         : [];
 
     const all = [
-      ...liveChartQuickItem,
+      ...remoteItems,
       ...customItems,
       ...securityItems,
+      ...liveChartQuickItem,
       ...moduleItems,
       ...actionItems,
     ];
@@ -393,6 +487,7 @@ export function CntCommandBar({
     }
     return all.filter(
       (item) =>
+        item.id.startsWith('remote-') ||
         item.id.startsWith('live-chart-') ||
         item.label.toLowerCase().includes(q) ||
         item.subtitle.toLowerCase().includes(q) ||
@@ -415,6 +510,7 @@ export function CntCommandBar({
     onToggleTheme,
     ownedTickers,
     query,
+    remoteResults,
     theme,
   ]);
 
@@ -454,13 +550,17 @@ export function CntCommandBar({
         className="w-full max-w-[620px] rounded-[18px] bg-[var(--cnt-card)] border border-[var(--cnt-border-strong)] shadow-2xl overflow-hidden flex flex-col max-h-[78vh]"
       >
         <div className="flex items-center gap-3 px-4 border-b border-[var(--cnt-border-subtle)]">
-          <Search className="w-4 h-4 text-[var(--cnt-accent)] shrink-0" strokeWidth={2} />
+          {remoteLoading ? (
+            <Loader2 className="w-4 h-4 text-[var(--cnt-accent)] animate-spin shrink-0" />
+          ) : (
+            <Search className="w-4 h-4 text-[var(--cnt-accent)] shrink-0" strokeWidth={2} />
+          )}
           <input
             ref={inputRef}
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Busque um ticker (PETR4, NVDA), previdência, seção (Notícias, FIRE, IR) ou ação..."
+            placeholder="Busque qualquer ativo (MGLU3, RBRR11, IVVB11, NVDA, BTC), seção ou ação..."
             className="w-full min-h-[54px] bg-transparent text-sm text-[var(--cnt-text-primary)] placeholder:text-[var(--cnt-text-secondary)] outline-none"
           />
           <button
@@ -565,6 +665,8 @@ export function CntQuickComposer({
   assets,
   customProducts,
   liveQuotes,
+  dynamicProfiles = {},
+  onEnsureDynamicProfile,
   initialTicker,
   initialType,
   initialCustomProductId,
@@ -578,6 +680,8 @@ export function CntQuickComposer({
   assets: Asset[];
   customProducts: CustomProduct[];
   liveQuotes: Record<string, LiveQuoteEntry>;
+  dynamicProfiles?: Record<string, DynamicAssetProfile>;
+  onEnsureDynamicProfile?: (ticker: string) => Promise<DynamicAssetProfile | null>;
   initialTicker?: string | null;
   initialType?: TransactionType;
   initialCustomProductId?: string | null;
@@ -588,6 +692,10 @@ export function CntQuickComposer({
   const [sourceMode, setSourceMode] = useState<'mercado' | 'outros'>('mercado');
   const [type, setType] = useState<TransactionType>(initialType || 'Compra');
   const [ticker, setTicker] = useState<string>(initialTicker || assets[0]?.ticker || 'ITUB4');
+  const [tickerQuery, setTickerQuery] = useState('');
+  const [tickerDropdownOpen, setTickerDropdownOpen] = useState(false);
+  const [remoteTickerResults, setRemoteTickerResults] = useState<MarketSearchItem[]>([]);
+  const [remoteTickerLoading, setRemoteTickerLoading] = useState(false);
   const [selectedCustomId, setSelectedCustomId] = useState<string>(customProducts[0]?.id || '');
   const [creatingInlineCustom, setCreatingInlineCustom] = useState(false);
 
@@ -616,10 +724,144 @@ export function CntQuickComposer({
   const isTrade = type === 'Compra' || type === 'Venda';
   const isIncome = type === 'Dividendo' || type === 'Rendimento' || type === 'JCP';
 
-  const selectedSecurity = useMemo(
-    () => MARKET_UNIVERSE.find((s) => s.ticker === ticker) || MARKET_UNIVERSE[0],
-    [ticker],
-  );
+  const usdRate = liveQuotes['USDBRL=X']?.price || 5.65;
+
+  const selectedSecurity = useMemo<MarketSecurity>(() => {
+    const upper = ticker.toUpperCase();
+    const curated = MARKET_UNIVERSE.find((s) => s.ticker === upper);
+    if (curated) return curated;
+    const dyn = dynamicProfiles[upper];
+    if (dyn) return dynamicProfileToMarketSecurity(dyn, usdRate);
+    const owned = assets.find((a) => a.ticker.toUpperCase() === upper);
+    if (owned) {
+      return {
+        id: owned.id,
+        ticker: owned.ticker,
+        name: owned.name,
+        assetClass: owned.assetClass,
+        sector: owned.sector,
+        currency: owned.currency,
+        referencePrice: owned.currentPrice,
+        fxRate: owned.fxRate,
+        brandCode: owned.brandCode,
+        brandBg: owned.brandBg,
+        brandFg: owned.brandFg,
+        sparkline: owned.sparkline,
+        beta: 1,
+        annualVolatilityPct: 24,
+        correlationGroup: owned.currency === 'USD' ? 'us_broad' : 'industria',
+        fundamentals: {
+          pl: null,
+          pvp: null,
+          evEbitda: null,
+          psr: null,
+          lpa: null,
+          vpa: null,
+          dy12m: owned.dy12m,
+          payoutPct: null,
+          roePct: null,
+          roicPct: null,
+          roaPct: null,
+          margemBrutaPct: null,
+          margemEbitdaPct: null,
+          margemLiquidaPct: null,
+          divLiqEbitda: null,
+          divLiqPl: null,
+          liquidezCorrente: null,
+          cagrReceita5aPct: null,
+          cagrLucro5aPct: null,
+          valorMercadoBi: null,
+          liquidezMediaM: null,
+        },
+        dre5y: [],
+        annualDps5y: [],
+      };
+    }
+    const brand = deriveBrandIdentity(upper || 'ATIV');
+    const isB3 = /^[A-Z]{4}\d{1,2}$/.test(upper);
+    const inferredClass: AssetClass = isB3
+      ? upper.endsWith('11')
+        ? 'FIIs'
+        : upper.endsWith('34') || upper.endsWith('35') || upper.endsWith('39')
+          ? 'BDRs'
+          : 'Ações BR'
+      : upper.endsWith('-USD') || ['BTC', 'ETH', 'SOL'].includes(upper)
+        ? 'Cripto'
+        : 'Stocks EUA';
+    const currency: 'BRL' | 'USD' = isB3 ? 'BRL' : 'USD';
+    return {
+      id: `tmp-${upper.toLowerCase()}`,
+      ticker: upper || 'ITUB4',
+      name: upper || 'Ativo de Mercado',
+      assetClass: inferredClass,
+      sector: 'Mercado Aberto',
+      currency,
+      referencePrice: liveQuotes[upper]?.price || 10,
+      fxRate: currency === 'USD' ? usdRate : 1,
+      ...brand,
+      sparkline: [10, 10],
+      beta: 1,
+      annualVolatilityPct: 25,
+      correlationGroup: currency === 'USD' ? 'us_broad' : 'industria',
+      fundamentals: {
+        pl: null,
+        pvp: null,
+        evEbitda: null,
+        psr: null,
+        lpa: null,
+        vpa: null,
+        dy12m: null,
+        payoutPct: null,
+        roePct: null,
+        roicPct: null,
+        roaPct: null,
+        margemBrutaPct: null,
+        margemEbitdaPct: null,
+        margemLiquidaPct: null,
+        divLiqEbitda: null,
+        divLiqPl: null,
+        liquidezCorrente: null,
+        cagrReceita5aPct: null,
+        cagrLucro5aPct: null,
+        valorMercadoBi: null,
+        liquidezMediaM: null,
+      },
+      dre5y: [],
+      annualDps5y: [],
+    };
+  }, [assets, dynamicProfiles, liveQuotes, ticker, usdRate]);
+
+  // Debounced search for universal ticker picker in QuickComposer
+  useEffect(() => {
+    if (!open || isOutros || !tickerDropdownOpen) return;
+    const q = tickerQuery.trim();
+    if (q.length < 2) {
+      setRemoteTickerResults([]);
+      setRemoteTickerLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      setRemoteTickerLoading(true);
+      apiFetch(`/api/market/search?q=${encodeURIComponent(q)}`, { signal: controller.signal })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((json: { items?: MarketSearchItem[]; results?: MarketSearchItem[] } | null) => {
+          const list = Array.isArray(json?.items)
+            ? json.items
+            : Array.isArray(json?.results)
+              ? json.results
+              : [];
+          setRemoteTickerResults(list.slice(0, 8));
+        })
+        .catch(() => {})
+        .finally(() => setRemoteTickerLoading(false));
+    }, 240);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [isOutros, open, tickerDropdownOpen, tickerQuery]);
+
   const ownedAsset = useMemo(
     () => assets.find((a) => a.ticker === ticker) || null,
     [assets, ticker],
@@ -631,6 +873,8 @@ export function CntQuickComposer({
 
   useEffect(() => {
     if (!open) return;
+    setTickerDropdownOpen(false);
+    setTickerQuery('');
     const matchedCustomByTicker = initialTicker
       ? customProducts.find((c) => c.code === initialTicker)
       : null;
@@ -656,19 +900,42 @@ export function CntQuickComposer({
     setCreatingInlineCustom(false);
     const nextType = initialType || 'Compra';
     setType(nextType);
-    const nextTicker =
-      initialTicker && MARKET_UNIVERSE.some((s) => s.ticker === initialTicker)
-        ? initialTicker
-        : assets.find((a) => MARKET_UNIVERSE.some((s) => s.ticker === a.ticker))?.ticker || 'ITUB4';
+    const nextTicker = (
+      initialTicker ||
+      assets.find((a) => !a.customProductId && a.assetClass !== 'Previdência / Outros')?.ticker ||
+      'ITUB4'
+    ).toUpperCase();
     setTicker(nextTicker);
-    const sec = MARKET_UNIVERSE.find((s) => s.ticker === nextTicker) || MARKET_UNIVERSE[0];
-    const eff = getEffectivePrice(sec, liveQuotes);
-    setUnitPrice(String(eff.price));
-    setQuantity(sec.currency === 'USD' ? '5' : sec.assetClass === 'Tesouro' ? '1' : '50');
+    if (
+      nextTicker &&
+      !MARKET_UNIVERSE.some((s) => s.ticker === nextTicker) &&
+      !dynamicProfiles[nextTicker] &&
+      onEnsureDynamicProfile
+    ) {
+      void onEnsureDynamicProfile(nextTicker);
+    }
+    const sec = MARKET_UNIVERSE.find((s) => s.ticker === nextTicker);
+    const dyn = dynamicProfiles[nextTicker];
+    const initialPrice = sec
+      ? getEffectivePrice(sec, liveQuotes).price
+      : dyn?.price || liveQuotes[nextTicker]?.price || 20;
+    const isUsd = sec ? sec.currency === 'USD' : dyn?.currency === 'USD';
+    setUnitPrice(String(Number(initialPrice.toFixed(2))));
+    setQuantity(isUsd ? '5' : sec?.assetClass === 'Tesouro' ? '1' : '50');
     setTotalOverride(nextType === 'Aporte' ? '5000' : nextType === 'Retirada' ? '1500' : '250');
     setFees('0');
     setNotes('');
-  }, [open, initialTicker, initialType, initialCustomProductId, assets, customProducts, liveQuotes]);
+  }, [
+    open,
+    initialTicker,
+    initialType,
+    initialCustomProductId,
+    assets,
+    customProducts,
+    dynamicProfiles,
+    liveQuotes,
+    onEnsureDynamicProfile,
+  ]);
 
   // Sync curve defaults when user switches custom product
   useEffect(() => {
@@ -681,7 +948,7 @@ export function CntQuickComposer({
     if (!open || isOutros || !selectedSecurity) return;
     const eff = getEffectivePrice(selectedSecurity, liveQuotes);
     if (isTrade) {
-      setUnitPrice(String(eff.price));
+      setUnitPrice(String(Number(eff.price.toFixed(2))));
     } else if (isIncome) {
       setUnitPrice(
         selectedSecurity.fiiMetrics
@@ -1182,25 +1449,162 @@ export function CntQuickComposer({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               {!isExternalFlow && (
-                <div>
+                <div className="relative">
                   <label
                     htmlFor="composer-asset"
                     className="block text-xs font-medium text-[var(--cnt-text-secondary)] mb-1.5"
                   >
-                    Ativo (Carteira ou Mercado)
+                    Ativo (B3, EUA ou Cripto)
                   </label>
-                  <select
-                    id="composer-asset"
-                    value={ticker}
-                    onChange={(e) => setTicker(e.target.value)}
-                    className="cnt-field-well w-full min-h-[44px] px-3 rounded-[11px] text-sm text-[var(--cnt-text-primary)] outline-none"
-                  >
-                    {MARKET_UNIVERSE.map((s) => (
-                      <option key={s.ticker} value={s.ticker}>
-                        {s.ticker} — {s.name}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="cnt-field-well rounded-[11px] flex items-center min-h-[44px] px-3 gap-2">
+                    <Search className="w-3.5 h-3.5 text-[var(--cnt-text-secondary)] shrink-0" />
+                    <input
+                      id="composer-asset"
+                      type="text"
+                      value={tickerDropdownOpen ? tickerQuery : ticker}
+                      onFocus={() => {
+                        setTickerDropdownOpen(true);
+                        setTickerQuery('');
+                      }}
+                      onChange={(e) => {
+                        setTickerQuery(e.target.value.toUpperCase());
+                        setTickerDropdownOpen(true);
+                      }}
+                      placeholder="Digite qualquer ticker (MGLU3, NVDA, BTC)..."
+                      className="w-full bg-transparent text-sm font-semibold uppercase text-[var(--cnt-text-primary)] placeholder:normal-case placeholder:font-normal placeholder:text-[var(--cnt-text-secondary)] outline-none"
+                    />
+                    {remoteTickerLoading && (
+                      <Loader2 className="w-3.5 h-3.5 text-[var(--cnt-accent)] animate-spin shrink-0" />
+                    )}
+                  </div>
+
+                  {tickerDropdownOpen && (
+                    <div className="absolute left-0 right-0 top-[calc(100%+6px)] z-30 rounded-[12px] bg-[var(--cnt-card)] border border-[var(--cnt-border-strong)] shadow-2xl max-h-[240px] overflow-y-auto p-1.5 space-y-0.5">
+                      {(() => {
+                        const q = tickerQuery.trim().toUpperCase();
+                        const localMatches = MARKET_UNIVERSE.filter(
+                          (s) =>
+                            !q ||
+                            s.ticker.includes(q) ||
+                            s.name.toUpperCase().includes(q),
+                        ).slice(0, q ? 5 : 8);
+                        const localSet = new Set(localMatches.map((s) => s.ticker));
+                        const mergedRemote = remoteTickerResults.filter((r) => {
+                          const cleanTk = (r.displayTicker || r.symbol).replace(/\.SA$/i, '').toUpperCase();
+                          return !localSet.has(cleanTk);
+                        });
+
+                        return (
+                          <>
+                            {q.length >= 2 &&
+                              /^[A-Z0-9.-]{2,12}$/.test(q) &&
+                              !localSet.has(q) &&
+                              !mergedRemote.some(
+                                (r) => (r.displayTicker || r.symbol).replace(/\.SA$/i, '').toUpperCase() === q,
+                              ) && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setTicker(q);
+                                    setTickerDropdownOpen(false);
+                                    if (onEnsureDynamicProfile) void onEnsureDynamicProfile(q);
+                                  }}
+                                  className="w-full px-2.5 py-2 rounded-[8px] text-left hover:bg-[var(--cnt-elevated)] flex items-center justify-between gap-2 text-xs cursor-pointer"
+                                >
+                                  <span className="font-semibold text-[var(--cnt-accent)]">
+                                    Usar ticker &ldquo;{q}&rdquo;
+                                  </span>
+                                  <span className="text-[10px] text-[var(--cnt-text-secondary)]">
+                                    Busca sob demanda
+                                  </span>
+                                </button>
+                              )}
+
+                            {mergedRemote.map((item) => {
+                              const sym = (item.displayTicker || item.symbol).replace(/\.SA$/i, '').toUpperCase();
+                              const brand = deriveBrandIdentity(sym);
+                              return (
+                                <button
+                                  key={`rem-${sym}`}
+                                  type="button"
+                                  onClick={() => {
+                                    setTicker(sym);
+                                    setTickerDropdownOpen(false);
+                                    if (onEnsureDynamicProfile) void onEnsureDynamicProfile(sym);
+                                  }}
+                                  className="w-full px-2.5 py-2 rounded-[8px] text-left hover:bg-[var(--cnt-elevated)] flex items-center justify-between gap-2 cursor-pointer"
+                                >
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <CntAssetLogo
+                                      ticker={sym}
+                                      code={brand.brandCode}
+                                      bg={brand.brandBg}
+                                      fg={brand.brandFg}
+                                      size="sm"
+                                    />
+                                    <div className="min-w-0">
+                                      <div className="text-xs font-semibold text-[var(--cnt-text-primary)] truncate">
+                                        {sym}
+                                      </div>
+                                      <div className="text-[10px] text-[var(--cnt-text-secondary)] truncate">
+                                        {item.name}
+                                      </div>
+                                    </div>
+                                  </div>
+                                  <span className="text-[10px] text-[var(--cnt-text-secondary)] shrink-0">
+                                    {item.assetClass || item.exchange}
+                                  </span>
+                                </button>
+                              );
+                            })}
+
+                            {localMatches.map((s) => (
+                              <button
+                                key={s.ticker}
+                                type="button"
+                                onClick={() => {
+                                  setTicker(s.ticker);
+                                  setTickerDropdownOpen(false);
+                                }}
+                                className="w-full px-2.5 py-2 rounded-[8px] text-left hover:bg-[var(--cnt-elevated)] flex items-center justify-between gap-2 cursor-pointer"
+                              >
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <CntAssetLogo
+                                    ticker={s.ticker}
+                                    code={s.brandCode}
+                                    bg={s.brandBg}
+                                    fg={s.brandFg}
+                                    size="sm"
+                                  />
+                                  <div className="min-w-0">
+                                    <div className="text-xs font-semibold text-[var(--cnt-text-primary)] truncate">
+                                      {s.ticker}
+                                    </div>
+                                    <div className="text-[10px] text-[var(--cnt-text-secondary)] truncate">
+                                      {s.name}
+                                    </div>
+                                  </div>
+                                </div>
+                                <span className="text-[10px] text-[var(--cnt-text-secondary)] shrink-0">
+                                  {s.assetClass}
+                                </span>
+                              </button>
+                            ))}
+
+                            <div className="pt-1 border-t border-[var(--cnt-border-subtle)] flex justify-end">
+                              <button
+                                type="button"
+                                onClick={() => setTickerDropdownOpen(false)}
+                                className="px-2.5 py-1 text-[11px] font-medium text-[var(--cnt-text-secondary)] hover:text-[var(--cnt-text-primary)] cursor-pointer"
+                              >
+                                Fechar lista
+                              </button>
+                            </div>
+                          </>
+                        );
+                      })()}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1468,10 +1872,24 @@ export function ControlSheet({
     cacheEntries: number;
   } | null>(null);
 
+  const [tokenCopied, setTokenCopied] = useState(false);
+
+  const handleCopyBearerToken = async () => {
+    const token = await getActiveBearerToken(true);
+    if (!token) return;
+    try {
+      await navigator.clipboard.writeText(token);
+      setTokenCopied(true);
+      window.setTimeout(() => setTokenCopied(false), 2500);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
   useEffect(() => {
     if (!open || tab !== 'backup') return;
     let cancelled = false;
-    fetch('/api/ai/status')
+    apiFetch('/api/ai/status')
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!cancelled && data) setAiStatus(data);
@@ -1729,6 +2147,51 @@ export function ControlSheet({
               <div className="pt-1 text-[10px]">
                 /users/{'{uid}'}/assets · /transactions · /customProducts · /alerts
               </div>
+            </div>
+          </div>
+
+          {/* Scalar API Sandbox & OAuth 2.0 Bearer Token */}
+          <div className="rounded-[14px] border border-[var(--cnt-border-subtle)] bg-[var(--cnt-elevated)]/30 p-4 space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[var(--cnt-text-primary)]">
+                <KeyRound className="w-4 h-4 text-[var(--cnt-accent)]" />
+                <span>API Sandbox (Scalar) · OAuth 2.0 PKCE</span>
+              </div>
+              <span className="font-mono text-[10px] text-[var(--cnt-text-secondary)]">
+                OpenAPI 3.1
+              </span>
+            </div>
+            <p className="text-xs text-[var(--cnt-text-secondary)] leading-relaxed">
+              Teste todos os endpoints no Scalar usando OAuth 2.0 PKCE ou colando seu Firebase
+              Bearer JWT atual (válido no Node.js Preview e no backend .NET 10).
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <a
+                href="/scalar"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex-1 min-h-[40px] px-3.5 rounded-[10px] bg-[var(--cnt-primary)] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 hover:opacity-95 whitespace-nowrap"
+              >
+                <span>Abrir Scalar Sandbox</span>
+                <ArrowUpRight className="w-3.5 h-3.5" />
+              </a>
+              <button
+                type="button"
+                onClick={() => void handleCopyBearerToken()}
+                className="min-h-[40px] px-3.5 rounded-[10px] border border-[var(--cnt-border-strong)] hover:border-[var(--cnt-primary)] text-xs font-semibold text-[var(--cnt-text-primary)] inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                {tokenCopied ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-[var(--cnt-positive)]" />
+                    <span>Token copiado</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>Copiar Bearer JWT</span>
+                  </>
+                )}
+              </button>
             </div>
           </div>
         </div>

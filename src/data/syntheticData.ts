@@ -29,7 +29,10 @@ export const MONTHS_SHORT = [
 export const ASSET_CLASSES: AssetClass[] = [
   'Ações BR',
   'FIIs',
+  'ETFs',
+  'BDRs',
   'Stocks EUA',
+  'Cripto',
   'Tesouro',
   'Renda Fixa',
   'Previdência / Outros',
@@ -38,7 +41,10 @@ export const ASSET_CLASSES: AssetClass[] = [
 export const CLASS_COLORS: Record<AssetClass, string> = {
   'Ações BR': '#9D7BFF',
   FIIs: '#38BDF8',
+  ETFs: '#2DD4BF',
+  BDRs: '#A78BFA',
   'Stocks EUA': '#34D399',
+  Cripto: '#F59E0B',
   Tesouro: '#FBBF24',
   'Renda Fixa': '#818CF8',
   'Previdência / Outros': '#F472B6',
@@ -47,7 +53,10 @@ export const CLASS_COLORS: Record<AssetClass, string> = {
 export const INITIAL_CLASS_TARGETS: Record<AssetClass, number> = {
   'Ações BR': 24,
   FIIs: 19,
+  ETFs: 0,
+  BDRs: 0,
   'Stocks EUA': 24,
+  Cripto: 0,
   Tesouro: 13,
   'Renda Fixa': 12,
   'Previdência / Outros': 8,

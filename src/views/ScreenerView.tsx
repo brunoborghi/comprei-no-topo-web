@@ -1,34 +1,53 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowUpDown,
   CandlestickChart,
+  ChevronLeft,
+  ChevronRight,
+  ExternalLink,
   GitCompare,
+  Globe2,
+  Loader2,
   Plus,
+  Search,
+  SlidersHorizontal,
 } from 'lucide-react';
-import { formatCurrency } from '../data/syntheticData';
+import { formatCurrency, formatDateBr } from '../data/syntheticData';
+import { apiFetch } from '../services/apiClient';
 import {
   MARKET_UNIVERSE,
   computeFundamentalChecklist,
   computeValuation,
   getEffectivePrice,
 } from '../data/marketUniverse';
+import { deriveBrandIdentity, dynamicProfileToMarketSecurity } from '../utils/corporateEventsEngine';
 import type {
   ActiveFilterChip,
   Asset,
   AssetClass,
+  CorporateEvent,
   DensityMode,
+  DynamicAssetProfile,
   LiveQuoteEntry,
+  MarketSearchItem,
   TransactionType,
   ViewportMode,
 } from '../types';
-import { CntAssetLogo, CntFilterBar } from '../components/DesignSystem';
+import { CntAssetLogo, CntDetailOverlay, CntFilterBar } from '../components/DesignSystem';
 
 type SortField = 'score' | 'dy' | 'pl' | 'pvp' | 'roe' | 'bazin' | 'graham';
 type StrategyPreset = 'bazin' | 'graham' | 'quality' | 'fiis';
+type ScreenerMode = 'curated' | 'catalog';
+type CatalogMarketFilter = 'todos' | 'acoes' | 'fiis' | 'etfs' | 'bdrs' | 'eua' | 'cripto';
 
 export function ScreenerView({
   assets,
   liveQuotes,
+  dynamicProfiles = {},
+  loadingProfileTicker = null,
+  failedProfileTickers = {},
+  onEnsureDynamicProfile,
+  corporateEventsByTicker = {},
   compareTickers,
   onToggleCompare,
   onOpenSecurity,
@@ -39,6 +58,11 @@ export function ScreenerView({
 }: {
   assets: Asset[];
   liveQuotes: Record<string, LiveQuoteEntry>;
+  dynamicProfiles?: Record<string, DynamicAssetProfile>;
+  loadingProfileTicker?: string | null;
+  failedProfileTickers?: Record<string, boolean>;
+  onEnsureDynamicProfile?: (ticker: string, force?: boolean) => Promise<DynamicAssetProfile | null>;
+  corporateEventsByTicker?: Record<string, CorporateEvent[]>;
   compareTickers: string[];
   onToggleCompare: (ticker: string) => void;
   onOpenSecurity: (ticker: string) => void;
@@ -48,6 +72,8 @@ export function ScreenerView({
   density: DensityMode;
 }) {
   const isMobile = viewportMode === 'mobile';
+  const [mode, setMode] = useState<ScreenerMode>('curated');
+  const [previewTicker, setPreviewTicker] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [classFilter, setClassFilter] = useState<'Todos' | AssetClass>('Todos');
   const [maxPl, setMaxPl] = useState<string>('');
@@ -60,7 +86,71 @@ export function ScreenerView({
   const [sortBy, setSortBy] = useState<SortField>('score');
   const [sortDir, setSortDir] = useState<'desc' | 'asc'>('desc');
 
-  const ownedSet = useMemo(() => new Set(assets.map((a) => a.ticker)), [assets]);
+  // Open Market Catalog state (Full B3 + US + Crypto via /api/market/catalog)
+  const [catalogMarket, setCatalogMarket] = useState<CatalogMarketFilter>('todos');
+  const [catalogSearch, setCatalogSearch] = useState('');
+  const [catalogPage, setCatalogPage] = useState(1);
+  const [catalogItems, setCatalogItems] = useState<MarketSearchItem[]>([]);
+  const [catalogTotal, setCatalogTotal] = useState(0);
+  const [catalogHasMore, setCatalogHasMore] = useState(false);
+  const [catalogLoading, setCatalogLoading] = useState(false);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (mode !== 'catalog') return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      setCatalogLoading(true);
+      setCatalogError(null);
+      const params = new URLSearchParams({
+        market: catalogMarket,
+        page: String(catalogPage),
+        limit: '36',
+      });
+      if (catalogSearch.trim()) params.set('search', catalogSearch.trim());
+      apiFetch(`/api/market/catalog?${params.toString()}`, { signal: controller.signal })
+        .then(async (res) => {
+          if (!res.ok) throw new Error('Falha ao consultar catálogo aberto.');
+          return (await res.json()) as {
+            items?: MarketSearchItem[];
+            totalCount?: number;
+            total?: number;
+            hasMore?: boolean;
+          };
+        })
+        .then((json) => {
+          const list = Array.isArray(json.items) ? json.items : [];
+          const total = Number(json.totalCount ?? json.total ?? list.length);
+          setCatalogItems(list);
+          setCatalogTotal(total);
+          setCatalogHasMore(
+            typeof json.hasMore === 'boolean' ? json.hasMore : catalogPage * 36 < total,
+          );
+        })
+        .catch((err) => {
+          if (err instanceof DOMException && err.name === 'AbortError') return;
+          setCatalogError('Não foi possível consultar o catálogo aberto agora.');
+        })
+        .finally(() => setCatalogLoading(false));
+    }, catalogSearch.trim() ? 240 : 0);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [mode, catalogMarket, catalogSearch, catalogPage]);
+
+  const handlePreviewTicker = (rawTicker: string) => {
+    const clean = rawTicker.trim().toUpperCase().replace(/\.SA$/i, '');
+    if (!clean) return;
+    setPreviewTicker(clean);
+    const isCurated = MARKET_UNIVERSE.some((s) => s.ticker.toUpperCase() === clean);
+    if (!isCurated && !dynamicProfiles[clean] && onEnsureDynamicProfile) {
+      void onEnsureDynamicProfile(clean);
+    }
+  };
+
+  const ownedSet = useMemo(() => new Set(assets.map((a) => a.ticker.toUpperCase())), [assets]);
 
   const clearAllFilters = () => {
     setSearch('');
@@ -272,17 +362,395 @@ export function ScreenerView({
 
   return (
     <div className={density === 'compacta' ? 'space-y-4' : 'space-y-5'}>
-      {/* Unified Lean Filter Bar + On-Demand Panel + Active Chips */}
-      <CntFilterBar
-        search={search}
-        onSearchChange={setSearch}
-        searchPlaceholder="Buscar por ticker, empresa ou setor..."
-        chips={activeChips}
-        onClearAll={clearAllFilters}
-        resultLabel={`${rows.length} ${rows.length === 1 ? 'ativo encontrado' : 'ativos encontrados'}`}
-        panelTitle="Filtros fundamentalistas"
-        primarySlot={
-          <div className="inline-flex items-center gap-1 p-1 rounded-[10px] bg-[var(--cnt-elevated)] overflow-x-auto max-w-full">
+      {/* Mode Switcher: Curated Fundamentalist Screener vs Universal Open Catalog */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex items-center p-1 rounded-[12px] bg-[var(--cnt-elevated)] border border-[var(--cnt-border-subtle)]">
+          <button
+            type="button"
+            onClick={() => setMode('curated')}
+            className={`min-h-[36px] px-3.5 rounded-[9px] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+              mode === 'curated'
+                ? 'bg-[var(--cnt-card)] text-[var(--cnt-text-primary)] shadow-sm'
+                : 'text-[var(--cnt-text-secondary)] hover:text-[var(--cnt-text-primary)]'
+            }`}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5 text-[var(--cnt-accent)]" />
+            <span>Base Fundamentalista ({MARKET_UNIVERSE.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setMode('catalog')}
+            className={`min-h-[36px] px-3.5 rounded-[9px] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+              mode === 'catalog'
+                ? 'bg-[var(--cnt-card)] text-[var(--cnt-text-primary)] shadow-sm'
+                : 'text-[var(--cnt-text-secondary)] hover:text-[var(--cnt-text-primary)]'
+            }`}
+          >
+            <Globe2 className="w-3.5 h-3.5 text-[var(--cnt-positive)]" />
+            <span>Catálogo Aberto (B3 · EUA · Cripto)</span>
+          </button>
+        </div>
+
+        <span className="text-xs text-[var(--cnt-text-secondary)]">
+          {mode === 'catalog'
+            ? 'Pesquisa ampla em toda a B3 (Ações, FIIs, ETFs, BDRs), EUA e Cripto sem pré-cadastro'
+            : 'Filtros avançados de Graham, Bazin, ROE e P/VP sobre ativos curados'}
+        </span>
+      </div>
+
+      {mode === 'catalog' ? (
+        <div className="space-y-4">
+          {/* Open Catalog Search + Market Filter Bar */}
+          <div className="rounded-[16px] bg-[var(--cnt-card)] border border-[var(--cnt-border-subtle)] p-3.5 space-y-3">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="cnt-field-well rounded-[11px] flex items-center gap-2 px-3 min-h-[42px] flex-1 min-w-[220px]">
+                {catalogLoading ? (
+                  <Loader2 className="w-4 h-4 text-[var(--cnt-accent)] animate-spin shrink-0" />
+                ) : (
+                  <Search className="w-4 h-4 text-[var(--cnt-text-secondary)] shrink-0" />
+                )}
+                <input
+                  type="text"
+                  value={catalogSearch}
+                  onChange={(e) => {
+                    setCatalogSearch(e.target.value);
+                    setCatalogPage(1);
+                  }}
+                  placeholder="Buscar qualquer ticker ou nome (ex.: MGLU3, RBRR11, IVVB11, NVDA, MELI34, BTC)..."
+                  className="w-full bg-transparent text-xs sm:text-sm text-[var(--cnt-text-primary)] placeholder:text-[var(--cnt-text-secondary)] outline-none"
+                />
+              </div>
+
+              <div className="text-xs text-[var(--cnt-text-secondary)] tnum shrink-0">
+                {catalogTotal.toLocaleString('pt-BR')} ativo(s) disponíveis
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+              {(
+                [
+                  { id: 'todos', label: 'Todos' },
+                  { id: 'acoes', label: 'Ações BR' },
+                  { id: 'fiis', label: 'FIIs' },
+                  { id: 'etfs', label: 'ETFs' },
+                  { id: 'bdrs', label: 'BDRs' },
+                  { id: 'eua', label: 'Stocks EUA' },
+                  { id: 'cripto', label: 'Cripto' },
+                ] as const
+              ).map((tab) => {
+                const active = catalogMarket === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => {
+                      setCatalogMarket(tab.id);
+                      setCatalogPage(1);
+                    }}
+                    className={`min-h-[34px] px-3 rounded-[9px] text-xs font-semibold whitespace-nowrap border transition-colors cursor-pointer ${
+                      active
+                        ? 'border-[var(--cnt-primary)] bg-[var(--cnt-primary)]/14 text-[var(--cnt-accent)]'
+                        : 'border-[var(--cnt-border-subtle)] bg-[var(--cnt-elevated)]/40 text-[var(--cnt-text-secondary)] hover:text-[var(--cnt-text-primary)]'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {catalogError && (
+            <div className="rounded-[14px] border border-[var(--cnt-warning)]/40 bg-[var(--cnt-warning)]/10 px-4 py-3 text-xs text-[var(--cnt-warning)]">
+              {catalogError}
+            </div>
+          )}
+
+          {catalogLoading && catalogItems.length === 0 ? (
+            <div className="rounded-[16px] bg-[var(--cnt-card)] border border-[var(--cnt-border-subtle)] py-14 text-center space-y-2">
+              <Loader2 className="w-6 h-6 text-[var(--cnt-accent)] animate-spin mx-auto" />
+              <div className="text-xs text-[var(--cnt-text-secondary)]">
+                Carregando catálogo ao vivo (B3, EUA e Cripto)...
+              </div>
+            </div>
+          ) : catalogItems.length === 0 ? (
+            <div className="rounded-[16px] bg-[var(--cnt-card)] border border-[var(--cnt-border-subtle)] py-12 px-4 text-center space-y-2">
+              <div className="text-sm font-medium text-[var(--cnt-text-primary)]">
+                Nenhum ativo encontrado para &ldquo;{catalogSearch}&rdquo;
+              </div>
+              <p className="text-xs text-[var(--cnt-text-secondary)]">
+                Tente buscar pelo código completo (ex.: PETR4, HGLG11, NVDA, BTC) ou troque o filtro de mercado.
+              </p>
+            </div>
+          ) : isMobile ? (
+            <div className="space-y-2.5">
+              {catalogItems.map((item) => {
+                const ticker = (item.displayTicker || item.symbol).replace(/\.SA$/i, '').toUpperCase();
+                const brand = deriveBrandIdentity(ticker);
+                const isOwned = ownedSet.has(ticker);
+                const isCompared = compareTickers.includes(ticker);
+                const change = item.changePct;
+                return (
+                  <div
+                    key={ticker}
+                    className="rounded-[15px] bg-[var(--cnt-card)] border border-[var(--cnt-border-subtle)] p-3.5 space-y-3"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handlePreviewTicker(ticker)}
+                      className="w-full flex items-center justify-between gap-2.5 text-left cursor-pointer"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <CntAssetLogo
+                          ticker={ticker}
+                          code={brand.brandCode}
+                          bg={brand.brandBg}
+                          fg={brand.brandFg}
+                          size="sm"
+                        />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-sm font-semibold text-[var(--cnt-text-primary)]">
+                              {ticker}
+                            </span>
+                            {isOwned && (
+                              <span className="text-[10px] font-medium text-[var(--cnt-accent)]">
+                                · Carteira
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-[var(--cnt-text-secondary)] truncate">
+                            {item.name}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0 tnum">
+                        <div className="text-sm font-semibold text-[var(--cnt-text-primary)]">
+                          {typeof item.price === 'number' && item.price > 0
+                            ? formatCurrency(item.price, item.currency || 'BRL')
+                            : 'Sob demanda'}
+                        </div>
+                        {typeof change === 'number' && (
+                          <div
+                            className={`text-[11px] font-semibold ${
+                              change >= 0 ? 'text-[var(--cnt-positive)]' : 'text-[var(--cnt-negative)]'
+                            }`}
+                          >
+                            {change >= 0 ? '+' : ''}
+                            {change.toFixed(2)}%
+                          </div>
+                        )}
+                      </div>
+                    </button>
+
+                    <div className="flex items-center justify-between text-[11px] text-[var(--cnt-text-secondary)]">
+                      <span>{item.assetClass || item.quoteType}</span>
+                      <span>{item.sector || item.exchange}</span>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => onOpenLiveChart(ticker)}
+                        className="min-h-[38px] px-2 rounded-[9px] border border-[var(--cnt-border-subtle)] bg-[var(--cnt-surface)] text-xs font-medium text-[var(--cnt-text-primary)] inline-flex items-center justify-center gap-1 cursor-pointer"
+                      >
+                        <CandlestickChart className="w-3.5 h-3.5 text-[var(--cnt-accent)]" />
+                        <span>Gráfico</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onToggleCompare(ticker)}
+                        className={`min-h-[38px] px-2 rounded-[9px] border text-xs font-medium inline-flex items-center justify-center gap-1 cursor-pointer ${
+                          isCompared
+                            ? 'border-[var(--cnt-primary)] bg-[var(--cnt-primary)]/14 text-[var(--cnt-accent)]'
+                            : 'border-[var(--cnt-border-subtle)] bg-[var(--cnt-surface)] text-[var(--cnt-text-primary)]'
+                        }`}
+                      >
+                        <GitCompare className="w-3.5 h-3.5" />
+                        <span>{isCompared ? 'Na lista' : 'Comparar'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onOpenComposer({ ticker, type: 'Compra' })}
+                        className="min-h-[38px] px-2 rounded-[9px] bg-[var(--cnt-primary)] text-white text-xs font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Lançar</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="rounded-[18px] bg-[var(--cnt-card)] border border-[var(--cnt-border-subtle)] overflow-x-auto">
+              <table className="w-full min-w-[820px] text-xs">
+                <thead>
+                  <tr className="border-b border-[var(--cnt-border-subtle)] bg-[var(--cnt-elevated)]/45 text-[var(--cnt-text-secondary)]">
+                    <th className="text-left font-medium py-3 px-4">Ativo</th>
+                    <th className="text-left font-medium py-3 px-3">Classe / Bolsa</th>
+                    <th className="text-left font-medium py-3 px-3">Setor</th>
+                    <th className="text-right font-medium py-3 px-3">Cotação</th>
+                    <th className="text-right font-medium py-3 px-3">Var. Dia</th>
+                    <th className="text-right font-medium py-3 px-4">Ações</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--cnt-border-subtle)] tnum">
+                  {catalogItems.map((item) => {
+                    const ticker = (item.displayTicker || item.symbol).replace(/\.SA$/i, '').toUpperCase();
+                    const brand = deriveBrandIdentity(ticker);
+                    const isOwned = ownedSet.has(ticker);
+                    const isCompared = compareTickers.includes(ticker);
+                    const change = item.changePct;
+                    return (
+                      <tr key={ticker} className="hover:bg-[var(--cnt-elevated)]/45 transition-colors">
+                        <td className="py-2.5 px-4">
+                          <button
+                            type="button"
+                            onClick={() => handlePreviewTicker(ticker)}
+                            className="flex items-center gap-2.5 text-left cursor-pointer group"
+                          >
+                            <CntAssetLogo
+                              ticker={ticker}
+                              code={brand.brandCode}
+                              bg={brand.brandBg}
+                              fg={brand.brandFg}
+                              size="sm"
+                            />
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-semibold text-[var(--cnt-text-primary)] group-hover:text-[var(--cnt-accent)]">
+                                  {ticker}
+                                </span>
+                                {isOwned && (
+                                  <span className="text-[10px] font-medium text-[var(--cnt-accent)]">
+                                    · Carteira
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-[var(--cnt-text-secondary)] truncate max-w-[230px]">
+                                {item.name}
+                              </div>
+                            </div>
+                          </button>
+                        </td>
+                        <td className="py-2.5 px-3 text-[var(--cnt-text-secondary)]">
+                          <span className="font-medium text-[var(--cnt-text-primary)]">
+                            {item.assetClass || item.quoteType}
+                          </span>
+                          <span className="ml-1.5 opacity-75">· {item.exchange}</span>
+                        </td>
+                        <td className="py-2.5 px-3 text-[var(--cnt-text-secondary)] truncate max-w-[180px]">
+                          {item.sector || '—'}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-semibold text-[var(--cnt-text-primary)]">
+                          {typeof item.price === 'number' && item.price > 0
+                            ? formatCurrency(item.price, item.currency || 'BRL')
+                            : 'Sob demanda'}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-semibold">
+                          {typeof change === 'number' ? (
+                            <span
+                              className={
+                                change >= 0
+                                  ? 'text-[var(--cnt-positive)]'
+                                  : 'text-[var(--cnt-negative)]'
+                              }
+                            >
+                              {change >= 0 ? '+' : ''}
+                              {change.toFixed(2)}%
+                            </span>
+                          ) : (
+                            <span className="text-[var(--cnt-text-secondary)]">—</span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-4 text-right">
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handlePreviewTicker(ticker)}
+                              className="min-h-[32px] px-2.5 rounded-[7px] border border-[var(--cnt-border-subtle)] hover:border-[var(--cnt-border-strong)] text-[11px] font-medium text-[var(--cnt-text-primary)] cursor-pointer"
+                            >
+                              Raio-X
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onOpenLiveChart(ticker)}
+                              title={`Gráfico ao vivo de ${ticker}`}
+                              className="min-h-[32px] px-2 rounded-[7px] border border-[var(--cnt-border-subtle)] text-[var(--cnt-text-secondary)] hover:text-[var(--cnt-accent)] inline-flex items-center cursor-pointer"
+                            >
+                              <CandlestickChart className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onToggleCompare(ticker)}
+                              title="Comparar"
+                              className={`min-h-[32px] px-2 rounded-[7px] border inline-flex items-center cursor-pointer ${
+                                isCompared
+                                  ? 'border-[var(--cnt-primary)] bg-[var(--cnt-primary)]/15 text-[var(--cnt-accent)]'
+                                  : 'border-[var(--cnt-border-subtle)] text-[var(--cnt-text-secondary)] hover:text-[var(--cnt-text-primary)]'
+                              }`}
+                            >
+                              <GitCompare className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onOpenComposer({ ticker, type: 'Compra' })}
+                              className="min-h-[32px] px-2.5 rounded-[7px] bg-[var(--cnt-primary)]/14 hover:bg-[var(--cnt-primary)] hover:text-white text-[var(--cnt-accent)] text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                              <span>Lançar</span>
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {/* Pagination footer */}
+          {(catalogPage > 1 || catalogHasMore) && (
+            <div className="flex items-center justify-between gap-3 pt-1">
+              <button
+                type="button"
+                disabled={catalogPage <= 1 || catalogLoading}
+                onClick={() => setCatalogPage((p) => Math.max(1, p - 1))}
+                className="min-h-[36px] px-3 rounded-[9px] border border-[var(--cnt-border-subtle)] bg-[var(--cnt-card)] text-xs font-medium text-[var(--cnt-text-primary)] disabled:opacity-40 inline-flex items-center gap-1 cursor-pointer"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+                <span>Anterior</span>
+              </button>
+              <span className="text-xs text-[var(--cnt-text-secondary)] tnum">
+                Página {catalogPage} · {catalogTotal.toLocaleString('pt-BR')} resultados
+              </span>
+              <button
+                type="button"
+                disabled={!catalogHasMore || catalogLoading}
+                onClick={() => setCatalogPage((p) => p + 1)}
+                className="min-h-[36px] px-3 rounded-[9px] border border-[var(--cnt-border-subtle)] bg-[var(--cnt-card)] text-xs font-medium text-[var(--cnt-text-primary)] disabled:opacity-40 inline-flex items-center gap-1 cursor-pointer"
+              >
+                <span>Próxima</span>
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+        </div>
+      ) : (
+        <>
+          {/* Unified Lean Filter Bar + On-Demand Panel + Active Chips */}
+          <CntFilterBar
+            search={search}
+            onSearchChange={setSearch}
+            searchPlaceholder="Buscar por ticker, empresa ou setor..."
+            chips={activeChips}
+            onClearAll={clearAllFilters}
+            resultLabel={`${rows.length} ${rows.length === 1 ? 'ativo encontrado' : 'ativos encontrados'}`}
+            panelTitle="Filtros fundamentalistas"
+            primarySlot={
+              <div className="inline-flex items-center gap-1 p-1 rounded-[10px] bg-[var(--cnt-elevated)] overflow-x-auto max-w-full">
             {(
               [
                 { id: 'bazin', label: 'Bazin' },
@@ -463,8 +931,24 @@ export function ScreenerView({
           </div>
 
           {rows.length === 0 ? (
-            <div className="rounded-[16px] bg-[var(--cnt-card)] border border-[var(--cnt-border-subtle)] py-10 px-4 text-center text-sm text-[var(--cnt-text-secondary)]">
-              Nenhum ativo atende a essa combinação de filtros.
+            <div className="rounded-[16px] bg-[var(--cnt-card)] border border-[var(--cnt-border-subtle)] py-10 px-4 text-center space-y-3">
+              <div className="text-sm text-[var(--cnt-text-secondary)]">
+                Nenhum ativo curado atende a essa busca ou filtro.
+              </div>
+              {search.trim().length >= 2 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCatalogSearch(search.trim());
+                    setCatalogPage(1);
+                    setMode('catalog');
+                  }}
+                  className="min-h-[38px] px-4 rounded-[10px] bg-[var(--cnt-primary)] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Globe2 className="w-3.5 h-3.5" />
+                  <span>Buscar &ldquo;{search.trim().toUpperCase()}&rdquo; no Catálogo Aberto</span>
+                </button>
+              )}
             </div>
           ) : (
             rows.map(({ sec, eff, val, check, effectivePvp }) => {
@@ -483,11 +967,12 @@ export function ScreenerView({
                 >
                   <button
                     type="button"
-                    onClick={() => onOpenSecurity(sec.ticker)}
+                    onClick={() => handlePreviewTicker(sec.ticker)}
                     className="w-full flex items-center justify-between gap-2.5 text-left cursor-pointer"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <CntAssetLogo
+                        ticker={sec.ticker}
                         code={sec.brandCode}
                         bg={sec.brandBg}
                         fg={sec.brandFg}
@@ -645,8 +1130,26 @@ export function ScreenerView({
             <tbody className="divide-y divide-[var(--cnt-border-subtle)] tnum">
               {rows.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="py-12 text-center text-sm text-[var(--cnt-text-secondary)]">
-                    Nenhum ativo atende a essa combinação de filtros.
+                  <td colSpan={10} className="py-12 text-center space-y-3">
+                    <div className="text-sm text-[var(--cnt-text-secondary)]">
+                      Nenhum ativo curado atende a essa busca ou filtro.
+                    </div>
+                    {search.trim().length >= 2 && (
+                      <div className="pt-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCatalogSearch(search.trim());
+                            setCatalogPage(1);
+                            setMode('catalog');
+                          }}
+                          className="min-h-[38px] px-4 rounded-[10px] bg-[var(--cnt-primary)] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Globe2 className="w-3.5 h-3.5" />
+                          <span>Buscar &ldquo;{search.trim().toUpperCase()}&rdquo; no Catálogo Aberto (B3 · EUA · Cripto)</span>
+                        </button>
+                      </div>
+                    )}
                   </td>
                 </tr>
               ) : (
@@ -661,10 +1164,11 @@ export function ScreenerView({
                       <td className="py-2.5 px-4">
                         <button
                           type="button"
-                          onClick={() => onOpenSecurity(sec.ticker)}
+                          onClick={() => handlePreviewTicker(sec.ticker)}
                           className="flex items-center gap-2.5 text-left cursor-pointer group"
                         >
                           <CntAssetLogo
+                            ticker={sec.ticker}
                             code={sec.brandCode}
                             bg={sec.brandBg}
                             fg={sec.brandFg}
@@ -792,6 +1296,271 @@ export function ScreenerView({
           </table>
         </div>
       )}
+        </>
+      )}
+
+      {/* In-Place Raio-X Slide-Over Drawer (inspect any market asset right inside Explorar without polluting Meus Ativos) */}
+      {(() => {
+        const tk = previewTicker;
+        const curatedSec = tk ? MARKET_UNIVERSE.find((s) => s.ticker.toUpperCase() === tk) || null : null;
+        const dynProf = tk ? dynamicProfiles[tk] || null : null;
+        const usdRate = liveQuotes['USDBRL=X']?.price || 5.65;
+        const sec = curatedSec || (dynProf ? dynamicProfileToMarketSecurity(dynProf, usdRate) : null);
+        const isLoading = Boolean(tk && !sec && !failedProfileTickers[tk] && (loadingProfileTicker === tk || true));
+        const isFailed = Boolean(tk && !sec && failedProfileTickers[tk]);
+        const isOwned = tk ? ownedSet.has(tk) : false;
+        const eff = sec ? getEffectivePrice(sec, liveQuotes) : null;
+        const val = sec && eff ? computeValuation(sec, eff.price, 6) : null;
+        const evList: CorporateEvent[] = tk
+          ? corporateEventsByTicker[tk] || dynProf?.events || []
+          : [];
+        const brand = tk ? deriveBrandIdentity(tk) : null;
+
+        return (
+          <CntDetailOverlay
+            open={Boolean(tk)}
+            onClose={() => setPreviewTicker(null)}
+            viewportMode={viewportMode}
+            title={sec ? `${sec.ticker} — ${sec.name}` : tk || ''}
+            subtitle={
+              sec
+                ? `${sec.assetClass} · ${sec.sector}${isOwned ? ' · Na sua carteira' : ' · Consulta de mercado (fora da carteira)'}`
+                : 'Consultando base de mercado...'
+            }
+            footer={
+              tk ? (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPreviewTicker(null);
+                        onOpenLiveChart(tk);
+                      }}
+                      className="min-h-[38px] px-3 rounded-[9px] border border-[var(--cnt-border-subtle)] text-xs font-medium text-[var(--cnt-text-primary)] inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <CandlestickChart className="w-3.5 h-3.5 text-[var(--cnt-accent)]" />
+                      <span>Gráfico</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPreviewTicker(null);
+                        onOpenSecurity(tk);
+                      }}
+                      className="min-h-[38px] px-3 rounded-[9px] border border-[var(--cnt-border-subtle)] text-xs font-medium text-[var(--cnt-text-secondary)] hover:text-[var(--cnt-text-primary)] inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>Raio-X completo</span>
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPreviewTicker(null);
+                      onOpenComposer({ ticker: tk, type: 'Compra' });
+                    }}
+                    className="min-h-[38px] px-4 rounded-[9px] bg-[var(--cnt-primary)] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>{isOwned ? 'Novo aporte' : 'Adicionar à Carteira'}</span>
+                  </button>
+                </div>
+              ) : null
+            }
+          >
+            {isLoading ? (
+              <div className="py-14 text-center space-y-3">
+                <Loader2 className="w-6 h-6 text-[var(--cnt-accent)] animate-spin mx-auto" />
+                <div className="text-sm font-semibold text-[var(--cnt-text-primary)]">
+                  Carregando Raio-X de {tk}...
+                </div>
+                <p className="text-xs text-[var(--cnt-text-secondary)]">
+                  Buscando cotação ao vivo, indicadores e histórico de proventos e splits.
+                </p>
+              </div>
+            ) : isFailed || !sec || !eff ? (
+              <div className="py-10 text-center space-y-3">
+                <div className="text-sm font-semibold text-[var(--cnt-text-primary)]">
+                  Não foi possível carregar os dados de {tk}
+                </div>
+                <p className="text-xs text-[var(--cnt-text-secondary)]">
+                  Verifique se o código está ativo em bolsa ou tente novamente.
+                </p>
+                {tk && onEnsureDynamicProfile && (
+                  <button
+                    type="button"
+                    onClick={() => void onEnsureDynamicProfile(tk, true)}
+                    className="min-h-[36px] px-4 rounded-[9px] bg-[var(--cnt-primary)] text-white text-xs font-semibold cursor-pointer"
+                  >
+                    Tentar novamente
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {/* Header quote card */}
+                <div className="rounded-[14px] bg-[var(--cnt-elevated)]/45 border border-[var(--cnt-border-subtle)] p-4 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <CntAssetLogo
+                      ticker={sec.ticker}
+                      code={brand?.brandCode || sec.brandCode}
+                      bg={brand?.brandBg || sec.brandBg}
+                      fg={brand?.brandFg || sec.brandFg}
+                      size="md"
+                    />
+                    <div className="min-w-0">
+                      <div className="text-base font-semibold text-[var(--cnt-text-primary)]">
+                        {sec.ticker}
+                      </div>
+                      <div className="text-xs text-[var(--cnt-text-secondary)] truncate">
+                        {sec.name}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0 tnum">
+                    <div className="text-lg font-bold text-[var(--cnt-text-primary)]">
+                      {formatCurrency(eff.price, sec.currency)}
+                    </div>
+                    {typeof dynProf?.changePct === 'number' && (
+                      <div
+                        className={`text-xs font-semibold ${
+                          dynProf.changePct >= 0
+                            ? 'text-[var(--cnt-positive)]'
+                            : 'text-[var(--cnt-negative)]'
+                        }`}
+                      >
+                        {dynProf.changePct >= 0 ? '+' : ''}
+                        {dynProf.changePct.toFixed(2)}% hoje
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Key Fundamentals Grid */}
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 tnum">
+                  {[
+                    {
+                      label: 'DY 12m',
+                      val: sec.fundamentals.dy12m !== null ? `${sec.fundamentals.dy12m.toFixed(2)}%` : 'N/D',
+                      accent: sec.fundamentals.dy12m !== null && sec.fundamentals.dy12m >= 6,
+                    },
+                    {
+                      label: 'P/L',
+                      val: sec.fundamentals.pl !== null ? `${sec.fundamentals.pl.toFixed(2)}x` : 'N/D',
+                    },
+                    {
+                      label: 'P/VP',
+                      val: sec.fundamentals.pvp !== null ? `${sec.fundamentals.pvp.toFixed(2)}x` : 'N/D',
+                    },
+                    {
+                      label: 'LPA',
+                      val:
+                        sec.fundamentals.lpa !== null
+                          ? formatCurrency(sec.fundamentals.lpa, sec.currency)
+                          : 'N/D',
+                    },
+                    {
+                      label: 'ROE',
+                      val: sec.fundamentals.roePct !== null ? `${sec.fundamentals.roePct.toFixed(1)}%` : 'N/D',
+                    },
+                    {
+                      label: 'Valor de Mercado',
+                      val:
+                        sec.fundamentals.valorMercadoBi !== null
+                          ? `${sec.currency === 'USD' ? 'US$' : 'R$'} ${sec.fundamentals.valorMercadoBi.toFixed(1)}B`
+                          : 'N/D',
+                    },
+                  ].map((m) => (
+                    <div
+                      key={m.label}
+                      className="rounded-[12px] bg-[var(--cnt-card)] border border-[var(--cnt-border-subtle)] p-3"
+                    >
+                      <div className="text-[11px] text-[var(--cnt-text-secondary)]">{m.label}</div>
+                      <div
+                        className={`mt-0.5 text-sm font-semibold ${
+                          m.accent ? 'text-[var(--cnt-positive)]' : 'text-[var(--cnt-text-primary)]'
+                        }`}
+                      >
+                        {m.val}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Valuation Summary (Bazin / Graham) when computable */}
+                {val && (val.bazinPrice !== null || val.grahamPrice !== null) && (
+                  <div className="rounded-[13px] border border-[var(--cnt-border-subtle)] bg-[var(--cnt-card)] p-3.5 grid grid-cols-2 gap-3 tnum text-xs">
+                    <div>
+                      <div className="text-[11px] text-[var(--cnt-text-secondary)]">Teto Bazin (6%)</div>
+                      <div className="font-semibold text-[var(--cnt-text-primary)] mt-0.5">
+                        {val.bazinPrice !== null ? formatCurrency(val.bazinPrice, sec.currency) : 'N/D'}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] text-[var(--cnt-text-secondary)]">Valor Graham</div>
+                      <div className="font-semibold text-[var(--cnt-text-primary)] mt-0.5">
+                        {val.grahamPrice !== null ? formatCurrency(val.grahamPrice, sec.currency) : 'N/D'}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Recent Real Corporate Events */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-[var(--cnt-text-primary)]">
+                      Últimos proventos & eventos corporativos ({evList.length})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onToggleCompare(sec.ticker)}
+                      className="text-xs font-semibold text-[var(--cnt-accent)] hover:underline cursor-pointer"
+                    >
+                      {compareTickers.includes(sec.ticker) ? 'No comparador' : '+ Comparar'}
+                    </button>
+                  </div>
+                  {evList.length === 0 ? (
+                    <div className="rounded-[12px] border border-[var(--cnt-border-subtle)] p-4 text-center text-xs text-[var(--cnt-text-secondary)]">
+                      Nenhum provento ou desdobramento recente listado para este ativo.
+                    </div>
+                  ) : (
+                    <div className="rounded-[12px] border border-[var(--cnt-border-subtle)] divide-y divide-[var(--cnt-border-subtle)] max-h-[220px] overflow-y-auto tnum text-xs">
+                      {[...evList]
+                        .sort((a, b) => b.exDate.localeCompare(a.exDate))
+                        .slice(0, 8)
+                        .map((ev) => {
+                          const isSplit = ev.kind === 'split' || ev.kind === 'bonus';
+                          return (
+                            <div
+                              key={ev.id}
+                              className="px-3.5 py-2.5 flex items-center justify-between gap-2"
+                            >
+                              <div>
+                                <div className="font-semibold text-[var(--cnt-text-primary)]">
+                                  {ev.label || (ev.kind === 'jcp' ? 'JCP' : isSplit ? 'Desdobramento' : 'Provento')}
+                                </div>
+                                <div className="text-[11px] text-[var(--cnt-text-secondary)]">
+                                  Data-com {formatDateBr(ev.exDate)}
+                                  {ev.paymentDate ? ` · Pag. ${formatDateBr(ev.paymentDate)}` : ''}
+                                </div>
+                              </div>
+                              <div className="font-semibold text-[var(--cnt-positive)] shrink-0">
+                                {isSplit
+                                  ? ev.splitRatio || `${ev.numerator}:${ev.denominator}`
+                                  : formatCurrency(ev.amountPerShare || 0, ev.currency)}
+                              </div>
+                            </div>
+                          );
+                        })}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </CntDetailOverlay>
+        );
+      })()}
     </div>
   );
 }

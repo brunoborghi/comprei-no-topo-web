@@ -30,16 +30,23 @@ import {
   signOutFirebase,
 } from './firebase';
 import {
+  deleteCloudCorporateEventOverride,
   deleteCloudCustomProduct,
   deleteCloudPriceAlert,
   loadCloudPortfolio,
   migrateLocalPortfolioToCloud,
   saveCloudUserPreferences,
   upsertCloudAsset,
+  upsertCloudCorporateEventOverride,
   upsertCloudCustomProduct,
   upsertCloudPriceAlert,
   upsertCloudTransaction,
 } from './services/portfolioSync';
+import {
+  consolidateCorporateEvents,
+  deriveBrandIdentity,
+  dynamicProfileToMarketSecurity,
+} from './utils/corporateEventsEngine';
 import {
   exportPortfolioCsv,
   exportPortfolioJson,
@@ -48,8 +55,11 @@ import {
 import type {
   Asset,
   AssetClass,
+  CorporateEvent,
+  CorporateEventOverride,
   CustomProduct,
   DensityMode,
+  DynamicAssetProfile,
   ExplorarSubTab,
   LiveQuoteEntry,
   LocalUserProfile,
@@ -66,8 +76,15 @@ import type {
 } from './types';
 import { PrivacyProvider } from './components/DesignSystem';
 import { Shell } from './components/Shell';
+import { AuthGateScreen, type AuthGateState } from './components/AuthGateScreen';
 import { CustomProductsModal } from './components/CustomProductsModal';
 import { ImportExportModal } from './components/ImportExportModal';
+import {
+  apiFetch,
+  clearProtectedLogoCache,
+  onApiForbidden,
+  verifyBackendAccess,
+} from './services/apiClient';
 import {
   CntCommandBar,
   CntQuickComposer,
@@ -97,6 +114,8 @@ const STORAGE_KEYS = {
   cerradoNotes: 'cnt_v2_cerrado_notes',
   priceAlerts: 'cnt_v2_price_alerts',
   compareTickers: 'cnt_v2_compare_tickers',
+  corporateEventOverrides: 'cnt_v2_event_overrides',
+  corporateEventsCache: 'cnt_v2_corp_events_cache',
 };
 
 const DEFAULT_COMPARE = ['ITUB4', 'BBAS3', 'WEGE3', 'TAEE11'];
@@ -207,6 +226,9 @@ function CompreiNoTopoApp() {
   );
   const [textScale, setTextScale] = useState<TextScaleMode>(100);
   const [isEmptyMode, setIsEmptyMode] = useState(false);
+  const [authGateState, setAuthGateState] = useState<AuthGateState>('checking');
+  const [forbiddenEmail, setForbiddenEmail] = useState<string | null>(null);
+  const [authGateError, setAuthGateError] = useState<string | null>(null);
 
   useEffect(() => {
     const onResize = () => {
@@ -219,9 +241,24 @@ function CompreiNoTopoApp() {
 
   const effectiveViewportMode: ViewportMode = isRealMobile ? 'mobile' : viewportMode;
 
-  // Live Market Quotes State
+  // Live Market Quotes, Dynamic Profiles & Corporate Events State
   const [liveQuotes, setLiveQuotes] = useState<Record<string, LiveQuoteEntry>>({});
   const [quotesLoading, setQuotesLoading] = useState(false);
+  const [dynamicProfiles, setDynamicProfiles] = useState<Record<string, DynamicAssetProfile>>({});
+  const [loadingProfileTicker, setLoadingProfileTicker] = useState<string | null>(null);
+  const [corporateEventsByTicker, setCorporateEventsByTicker] = useState<
+    Record<string, CorporateEvent[]>
+  >(() => {
+    const cached = readStorage<{
+      updatedAt: number;
+      events: Record<string, CorporateEvent[]>;
+    } | null>(STORAGE_KEYS.corporateEventsCache, null);
+    if (cached && Date.now() - cached.updatedAt < 6 * 60 * 60 * 1000 && cached.events) {
+      return cached.events;
+    }
+    return {};
+  });
+  const [eventsLoading, setEventsLoading] = useState(false);
 
   // Firebase Auth + Firestore Sync State
   const [cloudUser, setCloudUser] = useState<CloudUserInfo | null>(null);
@@ -278,6 +315,9 @@ function CompreiNoTopoApp() {
   const [compareTickers, setCompareTickers] = useState<string[]>(() =>
     readStorage<string[]>(STORAGE_KEYS.compareTickers, DEFAULT_COMPARE),
   );
+  const [corporateEventOverrides, setCorporateEventOverrides] = useState<
+    CorporateEventOverride[]
+  >(() => readStorage<CorporateEventOverride[]>(STORAGE_KEYS.corporateEventOverrides, []));
 
   // Keep latest state ref for first-login cloud migration without re-subscribing auth listener
   const latestStateRef = useRef({
@@ -293,6 +333,7 @@ function CompreiNoTopoApp() {
     transactions,
     customProducts,
     priceAlerts,
+    corporateEventOverrides,
   });
   latestStateRef.current = {
     profile,
@@ -307,6 +348,7 @@ function CompreiNoTopoApp() {
     transactions,
     customProducts,
     priceAlerts,
+    corporateEventOverrides,
   };
 
   // Overlays
@@ -455,36 +497,89 @@ function CompreiNoTopoApp() {
     }
   }, [compareTickers]);
 
-  // Firebase Auth listener + Cloud Portfolio Hydration / First-Login Migration
   useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        STORAGE_KEYS.corporateEventOverrides,
+        JSON.stringify(corporateEventOverrides),
+      );
+    } catch {
+      // ignore
+    }
+  }, [corporateEventOverrides]);
+
+  // Listen for runtime 403 allowlist rejections from any apiFetch call
+  useEffect(() => {
+    return onApiForbidden((email, message) => {
+      setForbiddenEmail(email);
+      setAuthGateError(message);
+      setAuthGateState('forbidden');
+    });
+  }, []);
+
+  // Firebase Auth listener + Server Allowlist Gate + Cloud Portfolio Hydration
+  useEffect(() => {
+    let active = true;
     const unsub = onAuthStateChanged(auth, (fbUser) => {
       if (!fbUser) {
+        clearProtectedLogoCache();
         setCloudUser(null);
         setCloudSyncStatus('local');
         setCloudError(null);
-        setProfile((prev) => ({ ...prev, uid: null, syncMode: 'local' }));
+        setForbiddenEmail(null);
+        setAuthGateError(null);
+        setAuthGateState('unauthenticated');
+        setProfile((prev) => ({ ...prev, uid: null, signedIn: false, syncMode: 'local' }));
         return;
       }
 
-      const nextCloudUser: CloudUserInfo = {
-        uid: fbUser.uid,
-        email: fbUser.email,
-        displayName: fbUser.displayName,
-        photoURL: fbUser.photoURL,
-      };
-      setCloudUser(nextCloudUser);
-      setCloudSyncStatus('syncing');
-      setCloudError(null);
+      setAuthGateState('checking');
+      setAuthGateError(null);
+      setForbiddenEmail(null);
 
       void (async () => {
+        const access = await verifyBackendAccess();
+        if (!active) return;
+
+        if (access.status === 'forbidden') {
+          clearProtectedLogoCache();
+          setCloudUser(null);
+          setForbiddenEmail(access.email || fbUser.email);
+          setAuthGateError(access.message);
+          setAuthGateState('forbidden');
+          return;
+        }
+
+        if (access.status !== 'authorized') {
+          setCloudUser(null);
+          setAuthGateError(access.message);
+          setAuthGateState('unauthenticated');
+          return;
+        }
+
+        const nextCloudUser: CloudUserInfo = {
+          uid: fbUser.uid,
+          email: fbUser.email,
+          displayName: fbUser.displayName,
+          photoURL: fbUser.photoURL,
+        };
+        setCloudUser(nextCloudUser);
+        setCloudSyncStatus('syncing');
+        setCloudError(null);
+        setAuthGateState('authorized');
+
         try {
           const snapshot = await loadCloudPortfolio(fbUser.uid);
+          if (!active) return;
           if (snapshot) {
             isHydratingCloudRef.current = true;
             if (snapshot.assets.length > 0) setAssets(recalculateWeights(snapshot.assets));
             if (snapshot.transactions.length > 0) setTransactions(snapshot.transactions);
             if (snapshot.customProducts.length > 0) setCustomProducts(snapshot.customProducts);
             if (snapshot.priceAlerts.length > 0) setPriceAlerts(snapshot.priceAlerts);
+            if (snapshot.corporateEventOverrides && snapshot.corporateEventOverrides.length > 0) {
+              setCorporateEventOverrides(snapshot.corporateEventOverrides);
+            }
             if (snapshot.profile.classTargets) {
               setClassTargets({ ...INITIAL_CLASS_TARGETS, ...snapshot.profile.classTargets });
             }
@@ -532,6 +627,7 @@ function CompreiNoTopoApp() {
               transactions: cur.transactions,
               customProducts: cur.customProducts,
               priceAlerts: cur.priceAlerts,
+              corporateEventOverrides: cur.corporateEventOverrides,
             });
             setProfile({
               name: displayName,
@@ -552,7 +648,10 @@ function CompreiNoTopoApp() {
       })();
     });
 
-    return () => unsub();
+    return () => {
+      active = false;
+      unsub();
+    };
   }, [showToast]);
 
   // Background preference sync when user updates profile/theme/density/targets while signed in
@@ -596,6 +695,7 @@ function CompreiNoTopoApp() {
 
   const handleSignInGoogle = useCallback(async () => {
     setCloudError(null);
+    setAuthGateError(null);
     setCloudSyncStatus('syncing');
     try {
       await signInWithGooglePopup();
@@ -603,17 +703,23 @@ function CompreiNoTopoApp() {
       const msg = formatReadableError(err);
       setCloudSyncStatus(cloudUser ? 'synced' : 'local');
       setCloudError(msg);
+      setAuthGateError(msg);
       showToast(msg);
     }
   }, [cloudUser, showToast]);
 
   const handleSignOutGoogle = useCallback(async () => {
     try {
+      clearProtectedLogoCache();
       await signOutFirebase();
       setCloudUser(null);
       setCloudSyncStatus('local');
       setCloudError(null);
-      showToast('Sessão Google encerrada. Seus dados continuam salvos localmente.');
+      setForbiddenEmail(null);
+      setAuthGateError(null);
+      setAuthGateState('unauthenticated');
+      setControlSheetOpen(false);
+      showToast('Sessão encerrada com segurança.');
     } catch (err) {
       setCloudError(formatReadableError(err));
     }
@@ -642,6 +748,7 @@ function CompreiNoTopoApp() {
         transactions: cur.transactions,
         customProducts: cur.customProducts,
         priceAlerts: cur.priceAlerts,
+        corporateEventOverrides: cur.corporateEventOverrides,
       });
       setCloudSyncStatus('synced');
       showToast('Carteira sincronizada com o Firebase Firestore.');
@@ -653,40 +760,201 @@ function CompreiNoTopoApp() {
     }
   }, [cloudUser, showToast]);
 
-  // Live Market Quotes fetcher (server-side proxy with graceful local fallback)
+  const [failedProfileTickers, setFailedProfileTickers] = useState<Record<string, boolean>>({});
+
+  // On-demand Raio-X profile loader for ANY B3, US or Crypto ticker
+  const ensureDynamicProfile = useCallback(
+    async (rawTicker: string, force = false): Promise<DynamicAssetProfile | null> => {
+      const ticker = rawTicker.trim().toUpperCase().replace(/\.SA$/i, '');
+      if (!ticker) return null;
+      if (!force && dynamicProfiles[ticker]) return dynamicProfiles[ticker];
+
+      setFailedProfileTickers((prev) => {
+        if (!prev[ticker]) return prev;
+        const next = { ...prev };
+        delete next[ticker];
+        return next;
+      });
+      setLoadingProfileTicker(ticker);
+      try {
+        const res = await apiFetch(`/api/market/profile/${encodeURIComponent(ticker)}`);
+        if (!res.ok) {
+          setFailedProfileTickers((prev) => ({ ...prev, [ticker]: true }));
+          return null;
+        }
+        const prof = (await res.json()) as DynamicAssetProfile;
+        if (!prof || !prof.ticker) {
+          setFailedProfileTickers((prev) => ({ ...prev, [ticker]: true }));
+          return null;
+        }
+        const canonical = prof.ticker.trim().toUpperCase().replace(/\.SA$/i, '');
+        setDynamicProfiles((prev) => ({ ...prev, [ticker]: prof, [canonical]: prof }));
+        if (prof.price > 0) {
+          setLiveQuotes((prev) => ({
+            ...prev,
+            [canonical]: {
+              ticker: canonical,
+              price: prof.price,
+              changePct: prof.changePct,
+              currency: prof.currency,
+              source: prof.source === 'brapi' ? 'brapi' : 'yahoo',
+              updatedAt: prof.fetchedAt || new Date().toISOString(),
+            },
+          }));
+        }
+        if (Array.isArray(prof.events) && prof.events.length > 0) {
+          setCorporateEventsByTicker((prev) => ({
+            ...prev,
+            [canonical]: prof.events,
+          }));
+        }
+        return prof;
+      } catch {
+        setFailedProfileTickers((prev) => ({ ...prev, [ticker]: true }));
+        return null;
+      } finally {
+        setLoadingProfileTicker((cur) => (cur === ticker ? null : cur));
+      }
+    },
+    [dynamicProfiles],
+  );
+
+  // Automatic corporate events (dividends + splits/bonuses) fetcher for portfolio tickers
+  const refreshCorporateEvents = useCallback(
+    async (customTickers?: string[], silent = false): Promise<Record<string, CorporateEvent[]>> => {
+      const ownedExchangeTickers = latestStateRef.current.assets
+        .filter(
+          (a) =>
+            !a.customProductId &&
+            a.assetClass !== 'Previdência / Outros' &&
+            a.assetClass !== 'Tesouro' &&
+            a.assetClass !== 'Renda Fixa' &&
+            a.assetClass !== 'Cripto',
+        )
+        .map((a) => a.ticker.toUpperCase());
+
+      const targetTickers = Array.from(
+        new Set(
+          (customTickers && customTickers.length > 0 ? customTickers : ownedExchangeTickers)
+            .map((t) => t.trim().toUpperCase())
+            .filter(Boolean),
+        ),
+      );
+
+      if (targetTickers.length === 0) return {};
+
+      setEventsLoading(true);
+      try {
+        const merged: Record<string, CorporateEvent[]> = {};
+        for (let i = 0; i < targetTickers.length; i += 20) {
+          const chunk = targetTickers.slice(i, i + 20);
+          const res = await apiFetch(
+            `/api/market/events?tickers=${encodeURIComponent(chunk.join(','))}&range=5y`,
+          );
+          if (!res.ok) continue;
+          const json = (await res.json()) as {
+            eventsByTicker?: Record<string, CorporateEvent[]>;
+          };
+          if (json.eventsByTicker) {
+            Object.assign(merged, json.eventsByTicker);
+          }
+        }
+
+        if (Object.keys(merged).length > 0) {
+          setCorporateEventsByTicker((prev) => {
+            const next = { ...prev, ...merged };
+            try {
+              window.localStorage.setItem(
+                STORAGE_KEYS.corporateEventsCache,
+                JSON.stringify({ updatedAt: Date.now(), events: next }),
+              );
+            } catch {
+              // ignore quota
+            }
+            return next;
+          });
+          const totalEv = Object.values(merged).reduce((s, arr) => s + arr.length, 0);
+          if (!silent) {
+            showToast(
+              `${totalEv} eventos corporativos (proventos e splits) sincronizados para ${Object.keys(merged).length} ativo(s).`,
+            );
+          }
+        } else if (!silent) {
+          showToast('Nenhum evento corporativo novo encontrado no momento.');
+        }
+        return merged;
+      } catch {
+        if (!silent) {
+          showToast('Não foi possível sincronizar eventos corporativos agora.');
+        }
+        return {};
+      } finally {
+        setEventsLoading(false);
+      }
+    },
+    [showToast],
+  );
+
+  // Live Market Quotes fetcher (curated universe + all owned portfolio tickers + USDBRL=X)
   const refreshQuotes = useCallback(
-    async (silent = false) => {
+    async (silent = false, extraTickers: string[] = []) => {
       setQuotesLoading(true);
       try {
-        const tickers = MARKET_UNIVERSE.map((s) => s.ticker).join(',');
-        const res = await fetch(`/api/market/quotes?tickers=${encodeURIComponent(tickers)}`);
-        if (!res.ok) {
-          throw new Error('Quotes proxy unavailable');
+        const ownedTickers = latestStateRef.current.assets
+          .filter(
+            (a) =>
+              !a.customProductId &&
+              a.assetClass !== 'Previdência / Outros' &&
+              a.assetClass !== 'Tesouro' &&
+              a.assetClass !== 'Renda Fixa',
+          )
+          .map((a) => a.ticker.toUpperCase());
+
+        const allTickers = Array.from(
+          new Set([
+            ...MARKET_UNIVERSE.map((s) => s.ticker.toUpperCase()),
+            ...ownedTickers,
+            ...extraTickers.map((t) => t.toUpperCase()),
+            'USDBRL=X',
+          ]),
+        );
+
+        const incoming: Record<string, LiveQuoteEntry> = {};
+        for (let i = 0; i < allTickers.length; i += 30) {
+          const chunk = allTickers.slice(i, i + 30);
+          const res = await apiFetch(`/api/market/quotes?tickers=${encodeURIComponent(chunk.join(','))}`);
+          if (!res.ok) continue;
+          const json = (await res.json()) as {
+            quotes?: Record<string, LiveQuoteEntry>;
+          };
+          if (json.quotes) {
+            Object.assign(incoming, json.quotes);
+          }
         }
-        const json = (await res.json()) as {
-          quotes?: Record<string, LiveQuoteEntry>;
-          liveCount?: number;
-        };
-        const incoming = json.quotes || {};
+
         const count = Object.keys(incoming).length;
 
         if (count > 0) {
-          setLiveQuotes(incoming);
+          const liveUsdBrl = incoming['USDBRL=X']?.price;
+          setLiveQuotes((prev) => ({ ...prev, ...incoming }));
           setAssets((prev) => {
             const updated = prev.map((a) => {
               if (a.customProductId || a.assetClass === 'Previdência / Outros') return a;
-              const live = incoming[a.ticker];
+              const live = incoming[a.ticker.toUpperCase()];
               if (!live || live.price <= 0) return a;
-              const newBalance = Number((a.quantity * live.price * a.fxRate).toFixed(2));
+              const fx = a.currency === 'USD' && liveUsdBrl && liveUsdBrl > 1 ? liveUsdBrl : a.fxRate;
+              const newBalance = Number((a.quantity * live.price * fx).toFixed(2));
               const newChangePct =
                 a.investedBrl > 0
                   ? Number((((newBalance - a.investedBrl) / a.investedBrl) * 100).toFixed(2))
                   : a.priceChangePct;
               return {
                 ...a,
+                fxRate: fx,
                 currentPrice: live.price,
                 balanceBrl: newBalance,
                 priceChangePct: newChangePct,
+                lastQuoteLabel: live.source === 'yahoo' ? 'Ao vivo' : a.lastQuoteLabel,
               };
             });
             return recalculateWeights(updated);
@@ -708,10 +976,54 @@ function CompreiNoTopoApp() {
     [showToast],
   );
 
-  // Auto-sync live quotes quietly once on startup
+  // Auto-sync live quotes & corporate events quietly ONLY after authorized login
   useEffect(() => {
+    if (authGateState !== 'authorized') return;
     void refreshQuotes(true);
-  }, [refreshQuotes]);
+    void refreshCorporateEvents(undefined, true);
+  }, [authGateState, refreshCorporateEvents, refreshQuotes]);
+
+  const handleSaveEventOverride = useCallback(
+    (ov: CorporateEventOverride) => {
+      setCorporateEventOverrides((prev) => {
+        const idx = prev.findIndex((item) => item.id === ov.id || item.eventKey === ov.eventKey);
+        if (idx >= 0) {
+          const copy = [...prev];
+          copy[idx] = ov;
+          return copy;
+        }
+        return [ov, ...prev];
+      });
+      if (cloudUser) {
+        void upsertCloudCorporateEventOverride(cloudUser.uid, ov).catch((err) => {
+          setCloudSyncStatus('error');
+          setCloudError(formatReadableError(err));
+        });
+      }
+      showToast(
+        ov.action === 'ignore'
+          ? `Evento de ${ov.ticker} marcado como ignorado.`
+          : ov.action === 'manual'
+            ? `Evento manual de ${ov.ticker} salvo e aplicado.`
+            : `Ajuste no evento de ${ov.ticker} salvo.`,
+      );
+    },
+    [cloudUser, showToast],
+  );
+
+  const handleDeleteEventOverride = useCallback(
+    (id: string) => {
+      setCorporateEventOverrides((prev) => prev.filter((item) => item.id !== id));
+      if (cloudUser) {
+        void deleteCloudCorporateEventOverride(cloudUser.uid, id).catch((err) => {
+          setCloudSyncStatus('error');
+          setCloudError(formatReadableError(err));
+        });
+      }
+      showToast('Ajuste manual removido. Cálculo automático restaurado.');
+    },
+    [cloudUser, showToast],
+  );
 
   // Global Cmd+K / Ctrl+K shortcut
   useEffect(() => {
@@ -732,12 +1044,14 @@ function CompreiNoTopoApp() {
   );
 
   const handleOpenSecurity = useCallback((ticker: string) => {
-    setSelectedTicker(ticker.toUpperCase());
+    const clean = ticker.trim().toUpperCase().replace(/\.SA$/i, '');
+    setSelectedTicker(clean);
     setActiveWorkspace('ativos');
   }, []);
 
   const handleOpenLiveChart = useCallback((ticker: string) => {
-    setLiveChartSymbol(ticker.toUpperCase());
+    const clean = ticker.trim().toUpperCase().replace(/\.SA$/i, '');
+    setLiveChartSymbol(clean);
     setActiveWorkspace('mercado');
   }, []);
 
@@ -750,17 +1064,16 @@ function CompreiNoTopoApp() {
 
   const handleOpenAsset = useCallback(
     (assetId: string) => {
-      const found = assets.find(
-        (a) => a.id === assetId || a.ticker.toUpperCase() === assetId.toUpperCase(),
-      );
-      handleOpenSecurity(found ? found.ticker : assetId.toUpperCase());
+      const clean = assetId.trim().toUpperCase().replace(/\.SA$/i, '');
+      const found = assets.find((a) => a.id === assetId || a.ticker.toUpperCase() === clean);
+      handleOpenSecurity(found ? found.ticker : clean);
     },
     [assets, handleOpenSecurity],
   );
 
   const handleToggleCompare = useCallback(
     (ticker: string) => {
-      const upper = ticker.toUpperCase();
+      const upper = ticker.trim().toUpperCase().replace(/\.SA$/i, '');
       setCompareTickers((prev) => {
         let next: string[];
         if (prev.includes(upper)) {
@@ -1029,7 +1342,13 @@ function CompreiNoTopoApp() {
           }
 
           if (tx.type === 'Compra') {
-            const sec = MARKET_UNIVERSE_MAP[tickerKey];
+            const upperKey = tickerKey.toUpperCase();
+            const usdRate = liveQuotes['USDBRL=X']?.price || 5.65;
+            const dynProf = dynamicProfiles[upperKey];
+            const sec =
+              MARKET_UNIVERSE_MAP[upperKey] ||
+              (dynProf ? dynamicProfileToMarketSecurity(dynProf, usdRate) : null);
+
             if (sec) {
               const eff = getEffectivePrice(sec, liveQuotes);
               const unit = tx.unitPrice || eff.price;
@@ -1079,10 +1398,87 @@ function CompreiNoTopoApp() {
 
               return recalculateWeights([...prev, newAsset]);
             }
+
+            // Universal asset outside MARKET_UNIVERSE — create immediately and enrich via market profile
+            const brand = deriveBrandIdentity(upperKey);
+            const isUsd = tx.assetClass === 'Stocks EUA' || tx.assetClass === 'Cripto';
+            const fx = isUsd ? usdRate : 1;
+            const unit = tx.unitPrice || (txQty > 0 ? tx.totalBrl / (txQty * fx) : 10);
+            const livePrice = liveQuotes[upperKey]?.price || unit;
+            const balance = Number((txQty * livePrice * fx).toFixed(2));
+            const changePct =
+              tx.totalBrl > 0
+                ? Number((((balance - tx.totalBrl) / tx.totalBrl) * 100).toFixed(2))
+                : 0;
+            const newAsset: Asset = {
+              id: `dyn-${upperKey.toLowerCase()}`,
+              ticker: upperKey,
+              name: upperKey,
+              brandCode: brand.brandCode,
+              brandBg: brand.brandBg,
+              brandFg: brand.brandFg,
+              assetClass: tx.assetClass === 'Conta / Caixa' ? 'Ações BR' : tx.assetClass,
+              sector: 'Mercado Aberto',
+              currency: isUsd ? 'USD' : 'BRL',
+              fxRate: fx,
+              fxCoverage: 'Confirmado',
+              quantity: Number(txQty.toFixed(4)),
+              avgPrice: Number(unit.toFixed(2)),
+              currentPrice: Number(livePrice.toFixed(2)),
+              investedBrl: Number(tx.totalBrl.toFixed(2)),
+              balanceBrl: balance,
+              priceChangePct: changePct,
+              personalReturnPct: changePct,
+              personalReturnStatus: 'Confirmado',
+              dy12m: null,
+              yoc12m: null,
+              weightPct: 0,
+              targetPct: 5,
+              lastQuoteLabel: 'Sincronizando...',
+              sparkline: [unit, livePrice],
+            };
+            syncedAsset = newAsset;
+            return recalculateWeights([...prev, newAsset]);
           }
 
           return prev;
         });
+
+        // Enrich unknown exchange asset & pull its corporate events in background
+        if (!MARKET_UNIVERSE_MAP[tickerKey.toUpperCase()]) {
+          void ensureDynamicProfile(tickerKey.toUpperCase()).then((prof) => {
+            if (!prof) return;
+            setAssets((prev) =>
+              recalculateWeights(
+                prev.map((a) => {
+                  if (a.ticker.toUpperCase() !== tickerKey.toUpperCase()) return a;
+                  const fx = prof.currency === 'USD' ? liveQuotes['USDBRL=X']?.price || 5.65 : 1;
+                  const nextPrice = prof.price > 0 ? prof.price : a.currentPrice;
+                  const nextBal = Number((a.quantity * nextPrice * fx).toFixed(2));
+                  const nextChg =
+                    a.investedBrl > 0
+                      ? Number((((nextBal - a.investedBrl) / a.investedBrl) * 100).toFixed(2))
+                      : a.priceChangePct;
+                  return {
+                    ...a,
+                    name: prof.name,
+                    assetClass: prof.assetClass,
+                    sector: prof.sector,
+                    currency: prof.currency,
+                    fxRate: fx,
+                    currentPrice: nextPrice,
+                    balanceBrl: nextBal,
+                    priceChangePct: nextChg,
+                    dy12m: prof.dy12m,
+                    sparkline: prof.sparkline.length >= 2 ? prof.sparkline : a.sparkline,
+                    lastQuoteLabel: 'Ao vivo',
+                  };
+                }),
+              ),
+            );
+          });
+        }
+        void refreshCorporateEvents([tickerKey.toUpperCase()], true);
 
         if (cloudUser && syncedAsset) {
           void upsertCloudAsset(cloudUser.uid, syncedAsset).catch((err) => {
@@ -1098,7 +1494,18 @@ function CompreiNoTopoApp() {
         true,
       );
     },
-    [assets, cloudUser, customProducts, isEmptyMode, liveQuotes, showToast, transactions],
+    [
+      assets,
+      cloudUser,
+      customProducts,
+      dynamicProfiles,
+      ensureDynamicProfile,
+      isEmptyMode,
+      liveQuotes,
+      refreshCorporateEvents,
+      showToast,
+      transactions,
+    ],
   );
 
   const handleUndo = useCallback(() => {
@@ -1691,7 +2098,108 @@ function CompreiNoTopoApp() {
       if (importedTxCount > 0) parts.push(`${importedTxCount} lançamento(s)`);
       if (importedPosCount > 0) parts.push(`${importedPosCount} posição(ões)`);
       if (importedCustomCount > 0) parts.push(`${importedCustomCount} produto(s) custom.`);
-      showToast(`Importação concluída: ${parts.join(', ')}.`, true);
+      showToast(
+        payload.consolidateWithMarket !== false
+          ? `Importação concluída (${parts.join(', ')}). Consolidando cotações, splits e proventos de mercado...`
+          : `Importação concluída: ${parts.join(', ')}.`,
+        true,
+      );
+
+      // Transaction-only automatic market consolidation (quotes + profiles + splits + dividends)
+      if (payload.consolidateWithMarket !== false) {
+        const importedTickers = Array.from(
+          new Set(
+            activeRows
+              .filter(
+                (r) =>
+                  r.ticker &&
+                  r.assetClass !== 'Previdência / Outros' &&
+                  r.assetClass !== 'Tesouro' &&
+                  r.assetClass !== 'Renda Fixa',
+              )
+              .map((r) => r.ticker.toUpperCase()),
+          ),
+        );
+
+        if (importedTickers.length > 0) {
+          void (async () => {
+            try {
+              await refreshQuotes(true, importedTickers);
+              const eventsMap = await refreshCorporateEvents(importedTickers, true);
+
+              // Enrich unknown tickers with real names/sectors/DY via on-demand profiles (up to 10 in parallel)
+              const unknownTickers = importedTickers
+                .filter((t) => !MARKET_UNIVERSE_MAP[t])
+                .slice(0, 12);
+              const fetchedProfiles = await Promise.all(
+                unknownTickers.map((t) => ensureDynamicProfile(t)),
+              );
+              const profileByTicker = new Map<string, DynamicAssetProfile>();
+              for (const p of fetchedProfiles) {
+                if (p) profileByTicker.set(p.ticker.toUpperCase(), p);
+              }
+
+              // Run chronological ledger replay to apply splits/bonuses & compute dividends
+              const usdRate = liveQuotes['USDBRL=X']?.price || 5.65;
+              const replay = consolidateCorporateEvents({
+                transactions: nextTransactions,
+                assets: nextAssets,
+                eventsByTicker: { ...corporateEventsByTicker, ...eventsMap },
+                overrides: corporateEventOverrides,
+                selectedYear: new Date().getFullYear(),
+                usdBrlRate: usdRate,
+              });
+
+              setAssets((prevAssets) => {
+                const enriched = prevAssets.map((a) => {
+                  const key = a.ticker.toUpperCase();
+                  const prof = profileByTicker.get(key);
+                  const adj = replay.splitAdjustedPositions[key];
+                  const nextQty =
+                    adj && adj.appliedSplitsCount > 0 && !tickersUpdatedByPositions.has(key)
+                      ? adj.quantity
+                      : a.quantity;
+                  const nextAvg =
+                    adj && adj.appliedSplitsCount > 0 && !tickersUpdatedByPositions.has(key)
+                      ? adj.avgPrice
+                      : a.avgPrice;
+                  const nextPrice = prof && prof.price > 0 ? prof.price : a.currentPrice;
+                  const nextCurrency = prof?.currency || a.currency;
+                  const nextFx = nextCurrency === 'USD' ? usdRate : 1;
+                  const nextBal = Number((nextQty * nextPrice * nextFx).toFixed(2));
+                  const nextChg =
+                    a.investedBrl > 0
+                      ? Number((((nextBal - a.investedBrl) / a.investedBrl) * 100).toFixed(2))
+                      : a.priceChangePct;
+                  return {
+                    ...a,
+                    name: prof?.name || a.name,
+                    assetClass: prof?.assetClass || a.assetClass,
+                    sector: prof?.sector || a.sector,
+                    currency: nextCurrency,
+                    fxRate: nextFx,
+                    quantity: nextQty,
+                    avgPrice: nextAvg,
+                    currentPrice: nextPrice,
+                    balanceBrl: nextBal,
+                    priceChangePct: nextChg,
+                    dy12m: prof?.dy12m ?? a.dy12m,
+                    sparkline:
+                      prof && prof.sparkline.length >= 2 ? prof.sparkline : a.sparkline,
+                  };
+                });
+                return recalculateWeights(enriched);
+              });
+
+              showToast(
+                `Base de mercado consolidada: ${importedTickers.length} ativo(s) · ${replay.appliedSplits.length} split(s) · ${replay.computedDividends.length} provento(s) calculados.`,
+              );
+            } catch {
+              // Non-fatal background enrichment failure
+            }
+          })();
+        }
+      }
     },
     [
       assets,
@@ -1699,9 +2207,14 @@ function CompreiNoTopoApp() {
       classTargets,
       cloudUser,
       compareTickers,
+      corporateEventOverrides,
+      corporateEventsByTicker,
       customProducts,
+      ensureDynamicProfile,
       liveQuotes,
       priceAlerts,
+      refreshCorporateEvents,
+      refreshQuotes,
       showToast,
       transactions,
       watchlistIds,
@@ -1720,6 +2233,18 @@ function CompreiNoTopoApp() {
     setIsEmptyMode(false);
     showToast('Carteira e configurações de demonstração restauradas.');
   }, [showToast]);
+
+  if (authGateState !== 'authorized') {
+    return (
+      <AuthGateScreen
+        gateState={authGateState}
+        forbiddenEmail={forbiddenEmail}
+        errorMessage={authGateError}
+        onSignInGoogle={handleSignInGoogle}
+        onSignOut={handleSignOutGoogle}
+      />
+    );
+  }
 
   return (
     <PrivacyProvider isMasked={isMasked}>
@@ -1817,6 +2342,11 @@ function CompreiNoTopoApp() {
                 assets={assets}
                 transactions={transactions}
                 liveQuotes={liveQuotes}
+                dynamicProfiles={dynamicProfiles}
+                loadingProfileTicker={loadingProfileTicker}
+                failedProfileTickers={failedProfileTickers}
+                onEnsureDynamicProfile={ensureDynamicProfile}
+                corporateEventsByTicker={corporateEventsByTicker}
                 selectedTicker={selectedTicker}
                 onSelectTicker={setSelectedTicker}
                 compareTickers={compareTickers}
@@ -1835,6 +2365,13 @@ function CompreiNoTopoApp() {
               <FluxoRendaView
                 transactions={transactions}
                 assets={assets}
+                corporateEventsByTicker={corporateEventsByTicker}
+                corporateEventOverrides={corporateEventOverrides}
+                usdBrlRate={liveQuotes['USDBRL=X']?.price || 5.65}
+                eventsLoading={eventsLoading}
+                onRefreshCorporateEvents={() => void refreshCorporateEvents(undefined, false)}
+                onSaveEventOverride={handleSaveEventOverride}
+                onDeleteEventOverride={handleDeleteEventOverride}
                 viewportMode={effectiveViewportMode}
                 density={density}
                 onOpenComposer={handleOpenComposer}
@@ -1886,6 +2423,11 @@ function CompreiNoTopoApp() {
                 onChangeTab={setExplorarTab}
                 assets={assets}
                 liveQuotes={liveQuotes}
+                dynamicProfiles={dynamicProfiles}
+                loadingProfileTicker={loadingProfileTicker}
+                failedProfileTickers={failedProfileTickers}
+                onEnsureDynamicProfile={ensureDynamicProfile}
+                corporateEventsByTicker={corporateEventsByTicker}
                 compareTickers={compareTickers}
                 onToggleCompare={handleToggleCompare}
                 onSetCompareTickers={setCompareTickers}
@@ -1951,7 +2493,7 @@ function CompreiNoTopoApp() {
         onOpenControlSheet={() => setControlSheetOpen(true)}
       />
 
-      {/* Lançamento Rápido — Ações, FIIs, EUA, Tesouro e Outros / Previdência com curva anualizada */}
+      {/* Lançamento Rápido — Ações, FIIs, ETFs, BDRs, EUA, Cripto, Tesouro e Outros / Previdência */}
       <CntQuickComposer
         open={composerState.open}
         onClose={() => setComposerState((prev) => ({ ...prev, open: false }))}
@@ -1959,6 +2501,8 @@ function CompreiNoTopoApp() {
         assets={assets}
         customProducts={customProducts}
         liveQuotes={liveQuotes}
+        dynamicProfiles={dynamicProfiles}
+        onEnsureDynamicProfile={ensureDynamicProfile}
         initialTicker={composerState.ticker}
         initialType={composerState.type}
         initialCustomProductId={composerState.customProductId}

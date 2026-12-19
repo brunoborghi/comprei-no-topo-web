@@ -718,6 +718,7 @@ export function FireSimulatorView({
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5">
                     <CntAssetLogo
+                      ticker={m.asset.ticker}
                       code={m.asset.brandCode}
                       bg={m.asset.brandBg}
                       fg={m.asset.brandFg}

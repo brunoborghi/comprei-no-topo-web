@@ -13,7 +13,14 @@ import {
   ArrowDownLeft,
   ArrowUpRight,
   Calendar,
+  Edit3,
+  EyeOff,
+  GitBranch,
+  Loader2,
   Plus,
+  RefreshCw,
+  RotateCcw,
+  Sparkles,
   TrendingUp,
   X,
 } from 'lucide-react';
@@ -23,13 +30,19 @@ import {
   DIVIDEND_YOY_ANNUAL,
   MONTHS_SHORT,
   formatBrl,
+  formatCurrency,
   formatDateBr,
   formatPct,
 } from '../data/syntheticData';
+import { consolidateCorporateEvents } from '../utils/corporateEventsEngine';
 import type {
   ActiveFilterChip,
   Asset,
   AssetClass,
+  ComputedDividendRecord,
+  CorporateEvent,
+  CorporateEventKind,
+  CorporateEventOverride,
   DensityMode,
   DividendCell,
   Transaction,
@@ -49,9 +62,10 @@ import {
   usePrivacyMasked,
 } from '../components/DesignSystem';
 
-type SubTab = 'analise' | 'extrato' | 'mapa';
+type SubTab = 'analise' | 'extrato' | 'mapa' | 'eventos';
 type GroupFilter = 'Todos' | TransactionGroup;
 type YoyMode = 'anual' | 'mensal';
+type EventsFilter = 'todos' | 'proventos' | 'splits' | 'ajustados';
 
 /**
  * Custom SVG Bar shape for Recharts stacked bars:
@@ -117,6 +131,13 @@ function StackedSegmentShape(props: {
 export function FluxoRendaView({
   transactions,
   assets,
+  corporateEventsByTicker = {},
+  corporateEventOverrides = [],
+  usdBrlRate = 5.65,
+  eventsLoading = false,
+  onRefreshCorporateEvents,
+  onSaveEventOverride,
+  onDeleteEventOverride,
   viewportMode,
   density,
   onOpenComposer,
@@ -124,6 +145,13 @@ export function FluxoRendaView({
 }: {
   transactions: Transaction[];
   assets: Asset[];
+  corporateEventsByTicker?: Record<string, CorporateEvent[]>;
+  corporateEventOverrides?: CorporateEventOverride[];
+  usdBrlRate?: number;
+  eventsLoading?: boolean;
+  onRefreshCorporateEvents?: () => void;
+  onSaveEventOverride?: (ov: CorporateEventOverride) => void;
+  onDeleteEventOverride?: (id: string) => void;
   viewportMode: ViewportMode;
   density: DensityMode;
   onOpenComposer: (opts?: { ticker?: string; type?: TransactionType }) => void;
@@ -133,7 +161,7 @@ export function FluxoRendaView({
   const isMobile = viewportMode === 'mobile';
   const [subTab, setSubTab] = useState<SubTab>('analise');
   const [yoyMode, setYoyMode] = useState<YoyMode>('anual');
-  const [year, setYear] = useState<'2026' | '2025'>('2026');
+  const [year, setYear] = useState<'2026' | '2025' | '2024'>('2026');
   const [taxBasis, setTaxBasis] = useState<'Líquido' | 'Bruto'>('Líquido');
   const [selectedMonthIdx, setSelectedMonthIdx] = useState<number | null>(null);
 
@@ -141,6 +169,20 @@ export function FluxoRendaView({
   const [groupFilter, setGroupFilter] = useState<GroupFilter>('Todos');
   const [search, setSearch] = useState('');
   const [activeTx, setActiveTx] = useState<Transaction | null>(null);
+
+  // Events & Overrides UI state
+  const [eventsFilter, setEventsFilter] = useState<EventsFilter>('todos');
+  const [eventModalOpen, setEventModalOpen] = useState(false);
+  const [editingOverrideId, setEditingOverrideId] = useState<string | null>(null);
+  const [evTicker, setEvTicker] = useState(assets[0]?.ticker || 'ITUB4');
+  const [evKind, setEvKind] = useState<CorporateEventKind>('dividend');
+  const [evExDate, setEvExDate] = useState('2026-12-01');
+  const [evPaymentDate, setEvPaymentDate] = useState('2026-12-15');
+  const [evAmountPerShare, setEvAmountPerShare] = useState('0.50');
+  const [evRatioFactor, setEvRatioFactor] = useState('2');
+  const [evRatioLabel, setEvRatioLabel] = useState('2:1');
+  const [evTaxRatePct, setEvTaxRatePct] = useState('0');
+  const [evNotes, setEvNotes] = useState('');
 
   // Heatmap state
   const [scaleMode, setScaleMode] = useState<'global' | 'row'>('global');
@@ -150,9 +192,31 @@ export function FluxoRendaView({
     cell: DividendCell;
   } | null>(null);
 
-  const yearFactor = year === '2026' ? 1 : 0.84;
+  const yearNum = Number(year);
+  const yearFactor = year === '2026' ? 1 : year === '2025' ? 0.84 : 0.68;
   const taxFactor = taxBasis === 'Líquido' ? 1 : 1.085;
   const mult = yearFactor * taxFactor;
+
+  const consolidated = useMemo(
+    () =>
+      consolidateCorporateEvents({
+        transactions,
+        assets,
+        eventsByTicker: corporateEventsByTicker,
+        overrides: corporateEventOverrides,
+        selectedYear: yearNum,
+        usdBrlRate,
+      }),
+    [assets, corporateEventOverrides, corporateEventsByTicker, transactions, usdBrlRate, yearNum],
+  );
+
+  const hasAutoDividends = useMemo(
+    () =>
+      consolidated.dividendMatrix.some(
+        (r) => r.totalReceivedBrl + r.totalAnnouncedBrl > 0,
+      ),
+    [consolidated.dividendMatrix],
+  );
 
   const totalPortfolioBalance = useMemo(
     () => assets.reduce((s, a) => s + a.balanceBrl, 0),
@@ -163,8 +227,58 @@ export function FluxoRendaView({
     [assets],
   );
 
-  // Dynamic matrix scaled cleanly by year/tax toggles
+  // Dynamic matrix: prefers real consolidated corporate events when available, else demo matrix
   const scaledMatrix = useMemo(() => {
+    if (hasAutoDividends) {
+      return consolidated.dividendMatrix.map((row) => {
+        if (taxBasis === 'Líquido') return row;
+        const grossCells = row.cells.map((c) => {
+          if (c.amountBrl === null || c.status === 'N/D' || c.status === 'Zero comprovado') {
+            return { ...c, taxBasis };
+          }
+          // Recompute exact gross from computedDividends for that ticker+month
+          const monthIdx = MONTHS_SHORT.indexOf(c.month);
+          const matching = consolidated.computedDividends.filter(
+            (d) =>
+              d.ticker === row.ticker &&
+              d.exDate.startsWith(`${year}-`) &&
+              Number(d.exDate.slice(5, 7)) - 1 === monthIdx,
+          );
+          const grossSum =
+            matching.length > 0
+              ? matching.reduce((s, d) => s + d.grossBrl, 0)
+              : c.amountBrl;
+          return {
+            ...c,
+            amountBrl: Number(grossSum.toFixed(2)),
+            taxBasis,
+          };
+        });
+        return {
+          ...row,
+          cells: grossCells,
+          totalReceivedBrl: Number(
+            grossCells
+              .filter((c) => c.status === 'Recebido')
+              .reduce((s, c) => s + (c.amountBrl || 0), 0)
+              .toFixed(2),
+          ),
+          totalAnnouncedBrl: Number(
+            grossCells
+              .filter((c) => c.status === 'Anunciado')
+              .reduce((s, c) => s + (c.amountBrl || 0), 0)
+              .toFixed(2),
+          ),
+          totalEstimatedBrl: Number(
+            grossCells
+              .filter((c) => c.status === 'Estimado')
+              .reduce((s, c) => s + (c.amountBrl || 0), 0)
+              .toFixed(2),
+          ),
+        };
+      });
+    }
+
     return DIVIDEND_MATRIX.map((row) => {
       const cells = row.cells.map((c) => {
         if (c.amountBrl === null || c.status === 'N/D') return c;
@@ -174,7 +288,7 @@ export function FluxoRendaView({
           amountBrl: scaledAmt,
           taxBasis,
           status:
-            year === '2025' && (c.status === 'Anunciado' || c.status === 'Estimado')
+            year !== '2026' && (c.status === 'Anunciado' || c.status === 'Estimado')
               ? ('Recebido' as const)
               : c.status,
         };
@@ -198,7 +312,117 @@ export function FluxoRendaView({
         totalEstimatedBrl,
       };
     });
-  }, [mult, taxBasis, year]);
+  }, [consolidated.computedDividends, consolidated.dividendMatrix, hasAutoDividends, mult, taxBasis, year]);
+
+  const overrideMap = useMemo(
+    () => new Map(corporateEventOverrides.map((ov) => [ov.eventKey, ov])),
+    [corporateEventOverrides],
+  );
+
+  const formatEventKindLabel = (kind: CorporateEventKind): string => {
+    if (kind === 'jcp') return 'JCP';
+    if (kind === 'split') return 'Desdobramento';
+    if (kind === 'bonus') return 'Bonificação';
+    return 'Provento';
+  };
+
+  const openNewManualEventModal = () => {
+    setEditingOverrideId(null);
+    setEvTicker(assets.find((a) => !a.customProductId)?.ticker || 'ITUB4');
+    setEvKind('dividend');
+    setEvExDate(new Date().toISOString().slice(0, 10));
+    setEvPaymentDate(new Date().toISOString().slice(0, 10));
+    setEvAmountPerShare('0.50');
+    setEvRatioFactor('2');
+    setEvRatioLabel('2:1');
+    setEvTaxRatePct('0');
+    setEvNotes('');
+    setEventModalOpen(true);
+  };
+
+  const openEditDividendModal = (rec: ComputedDividendRecord) => {
+    setEditingOverrideId(rec.eventKey);
+    setEvTicker(rec.ticker);
+    setEvKind(rec.kind);
+    setEvExDate(rec.exDate);
+    setEvPaymentDate(rec.paymentDate || rec.exDate);
+    setEvAmountPerShare(String(rec.amountPerShare));
+    setEvTaxRatePct(String(rec.taxRatePct));
+    setEvNotes(rec.notes || '');
+    setEventModalOpen(true);
+  };
+
+  const handleSaveEventModal = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onSaveEventOverride) return;
+    const isSplitType = evKind === 'split' || evKind === 'bonus';
+    const cleanTicker = evTicker.trim().toUpperCase();
+    if (!cleanTicker) return;
+
+    const existingOv = editingOverrideId ? overrideMap.get(editingOverrideId) : null;
+    const isManualNew = !editingOverrideId;
+    const eventKey = isManualNew ? `manual-${cleanTicker}-${Date.now()}` : editingOverrideId;
+    const ovId = existingOv?.id || `ov-${eventKey.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+
+    const parsedAmt = Math.max(0, Number(evAmountPerShare.replace(',', '.')) || 0);
+    const parsedRatio = Math.max(0.01, Number(evRatioFactor.replace(',', '.')) || 1);
+    const parsedTax = Math.max(0, Math.min(40, Number(evTaxRatePct.replace(',', '.')) || 0));
+
+    let numerator: number | null = null;
+    let denominator: number | null = null;
+    if (isSplitType) {
+      const ratioParts = evRatioLabel.split(':').map((s) => Number(s.trim().replace(',', '.')));
+      if (
+        ratioParts.length === 2 &&
+        Number.isFinite(ratioParts[0]) &&
+        Number.isFinite(ratioParts[1]) &&
+        ratioParts[0] > 0 &&
+        ratioParts[1] > 0
+      ) {
+        numerator = ratioParts[0];
+        denominator = ratioParts[1];
+      } else {
+        numerator = parsedRatio;
+        denominator = 1;
+      }
+    }
+
+    const payload: CorporateEventOverride = {
+      id: ovId,
+      eventKey,
+      ticker: cleanTicker,
+      action: isManualNew ? 'manual' : 'override',
+      kind: evKind,
+      exDate: evExDate,
+      paymentDate: isSplitType ? null : evPaymentDate || null,
+      amountPerShare: isSplitType ? null : parsedAmt,
+      numerator,
+      denominator,
+      taxRatePct: isSplitType ? 0 : parsedTax,
+      notes: evNotes.trim() || (isManualNew ? 'Evento corporativo manual' : 'Ajustado manualmente'),
+    };
+    onSaveEventOverride(payload);
+    setEventModalOpen(false);
+  };
+
+  const handleIgnoreMarketEvent = (
+    eventKey: string,
+    ticker: string,
+    kind: CorporateEventKind,
+    exDate: string,
+  ) => {
+    if (!onSaveEventOverride) return;
+    const existing = overrideMap.get(eventKey);
+    onSaveEventOverride({
+      id: existing?.id || `ov-${eventKey.replace(/[^a-zA-Z0-9_-]/g, '_')}`,
+      eventKey,
+      ticker: ticker.toUpperCase(),
+      action: 'ignore',
+      kind,
+      exDate,
+      notes: 'Ignorado manualmente pelo investidor',
+    });
+  };
 
   // Monthly stacked bars for clickable Recharts BarChart
   const monthlyBars = useMemo(() => {
@@ -530,7 +754,7 @@ export function FluxoRendaView({
             )}
 
             <div className="inline-flex p-1 rounded-[10px] bg-[var(--cnt-elevated)]">
-              {(['2026', '2025'] as const).map((y) => (
+              {(['2026', '2025', '2024'] as const).map((y) => (
                 <button
                   key={y}
                   type="button"
@@ -702,7 +926,7 @@ export function FluxoRendaView({
         </div>
       </CntSectionCard>
 
-      {/* 3. WORKSPACE SWITCHER: ANÁLISE & COMPARATIVOS | EXTRATO & FLUXOS | MAPA ANUAL */}
+      {/* 3. WORKSPACE SWITCHER: ANÁLISE | EXTRATO | MAPA ANUAL | EVENTOS (SPLITS & PROVENTOS) */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <CntTabs
           ariaLabel="Visão de Proventos e Extrato"
@@ -713,17 +937,39 @@ export function FluxoRendaView({
             { id: 'analise', label: 'Análise & Ano a Ano' },
             { id: 'extrato', label: 'Extrato & Fluxos', count: filteredTransactions.length },
             { id: 'mapa', label: 'Mapa Anual (Heatmap)', count: scaledMatrix.length },
+            {
+              id: 'eventos',
+              label: 'Eventos (Splits & Proventos)',
+              count: consolidated.appliedSplits.length + consolidated.computedDividends.length,
+            },
           ]}
         />
 
-        <button
-          type="button"
-          onClick={() => onOpenComposer({ type: 'Dividendo' })}
-          className="min-h-[38px] px-3.5 rounded-[10px] border border-[var(--cnt-border-subtle)] hover:border-[var(--cnt-border-strong)] bg-[var(--cnt-card)] text-xs font-semibold text-[var(--cnt-text-primary)] inline-flex items-center gap-1.5 cursor-pointer"
-        >
-          <Plus className="w-3.5 h-3.5 text-[var(--cnt-accent)]" />
-          <span>Registrar aporte / provento</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {onRefreshCorporateEvents && (
+            <button
+              type="button"
+              onClick={onRefreshCorporateEvents}
+              disabled={eventsLoading}
+              className="min-h-[38px] px-3 rounded-[10px] border border-[var(--cnt-border-subtle)] hover:border-[var(--cnt-border-strong)] bg-[var(--cnt-card)] text-xs font-semibold text-[var(--cnt-text-primary)] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              {eventsLoading ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--cnt-accent)]" />
+              ) : (
+                <RefreshCw className="w-3.5 h-3.5 text-[var(--cnt-positive)]" />
+              )}
+              <span>Sincronizar mercado</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => onOpenComposer({ type: 'Dividendo' })}
+            className="min-h-[38px] px-3.5 rounded-[10px] border border-[var(--cnt-border-subtle)] hover:border-[var(--cnt-border-strong)] bg-[var(--cnt-card)] text-xs font-semibold text-[var(--cnt-text-primary)] inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5 text-[var(--cnt-accent)]" />
+            <span>Registrar aporte / provento</span>
+          </button>
+        </div>
       </div>
 
       {subTab === 'analise' ? (
@@ -1021,6 +1267,7 @@ export function FluxoRendaView({
                       <div className="flex items-center gap-2.5 min-w-0">
                         {item.owned && (
                           <CntAssetLogo
+                            ticker={item.ticker}
                             code={item.owned.brandCode}
                             bg={item.owned.brandBg}
                             fg={item.owned.brandFg}
@@ -1073,6 +1320,7 @@ export function FluxoRendaView({
                           <div className="flex items-center gap-2.5">
                             {item.owned && (
                               <CntAssetLogo
+                                ticker={item.ticker}
                                 code={item.owned.brandCode}
                                 bg={item.owned.brandBg}
                                 fg={item.owned.brandFg}
@@ -1278,7 +1526,7 @@ export function FluxoRendaView({
             )}
           </div>
         </div>
-      ) : (
+      ) : subTab === 'mapa' ? (
         /* MAPA ANUAL HEATMAP */
         <CntSectionCard
           title={`Mapa Anual de Proventos (${year} · ${taxBasis})`}
@@ -1403,9 +1651,371 @@ export function FluxoRendaView({
                 Maior
               </span>
             </div>
-            <span>Valores exibidos em BRL arredondado nas células</span>
+            <span>
+              {hasAutoDividends
+                ? 'Consolidado automaticamente a partir das transações + eventos de mercado'
+                : 'Valores exibidos em BRL arredondado nas células'}
+            </span>
           </div>
         </CntSectionCard>
+      ) : (
+        /* 4. EVENTOS CORPORATIVOS (PROVENTOS AUTOMÁTICOS + SPLITS/BONIFICAÇÕES + AJUSTE MANUAL) */
+        <div className="space-y-4">
+          {/* Summary Strip + Actions */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="rounded-[15px] bg-[var(--cnt-card)] border border-[var(--cnt-border-subtle)] p-4">
+              <div className="text-xs text-[var(--cnt-text-secondary)]">Proventos consolidados (5 anos)</div>
+              <div className="mt-1 text-xl font-semibold tnum text-[var(--cnt-positive)]">
+                {consolidated.computedDividends.length} evento(s)
+              </div>
+              <div className="mt-0.5 text-[11px] text-[var(--cnt-text-secondary)]">
+                Calculados pela posição exata na data-com
+              </div>
+            </div>
+            <div className="rounded-[15px] bg-[var(--cnt-card)] border border-[var(--cnt-border-subtle)] p-4">
+              <div className="text-xs text-[var(--cnt-text-secondary)]">Splits & Bonificações aplicados</div>
+              <div className="mt-1 text-xl font-semibold tnum text-[var(--cnt-accent)]">
+                {consolidated.appliedSplits.length} evento(s)
+              </div>
+              <div className="mt-0.5 text-[11px] text-[var(--cnt-text-secondary)]">
+                Quantidade e preço médio ajustados no replay
+              </div>
+            </div>
+            <div className="rounded-[15px] bg-[var(--cnt-card)] border border-[var(--cnt-border-subtle)] p-4 flex items-center justify-between gap-3">
+              <div>
+                <div className="text-xs text-[var(--cnt-text-secondary)]">Ajustes manuais salvos</div>
+                <div className="mt-1 text-xl font-semibold tnum text-[var(--cnt-text-primary)]">
+                  {corporateEventOverrides.length}
+                </div>
+                <div className="mt-0.5 text-[11px] text-[var(--cnt-text-secondary)]">
+                  Sincronizados na nuvem (Firestore)
+                </div>
+              </div>
+              {onSaveEventOverride && (
+                <button
+                  type="button"
+                  onClick={openNewManualEventModal}
+                  className="min-h-[38px] px-3 rounded-[10px] bg-[var(--cnt-primary)] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Evento manual</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Filter Strip */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="inline-flex items-center gap-1 p-1 rounded-[10px] bg-[var(--cnt-elevated)] border border-[var(--cnt-border-subtle)]">
+              {(
+                [
+                  { id: 'todos', label: 'Todos' },
+                  { id: 'proventos', label: `Proventos (${consolidated.computedDividends.length})` },
+                  { id: 'splits', label: `Splits & Bonificações (${consolidated.appliedSplits.length})` },
+                  { id: 'ajustados', label: `Ajustes manuais (${corporateEventOverrides.length})` },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setEventsFilter(tab.id)}
+                  className={`min-h-[32px] px-3 rounded-[7px] text-xs font-semibold cursor-pointer transition-colors ${
+                    eventsFilter === tab.id
+                      ? 'bg-[var(--cnt-card)] text-[var(--cnt-text-primary)] shadow-sm'
+                      : 'text-[var(--cnt-text-secondary)] hover:text-[var(--cnt-text-primary)]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            <span className="text-[11px] text-[var(--cnt-text-secondary)]">
+              Qualquer evento automático pode ser editado, ignorado ou restaurado.
+            </span>
+          </div>
+
+          {/* Splits & Bonuses Section */}
+          {(eventsFilter === 'todos' || eventsFilter === 'splits') && (
+            <CntSectionCard
+              title="Desdobramentos, Grupamentos e Bonificações Aplicados"
+              subtitle="Replay cronológico sobre suas transações: quantidade e preço médio ajustados na data-com."
+            >
+              {consolidated.appliedSplits.length === 0 ? (
+                <div className="py-6 text-center text-xs text-[var(--cnt-text-secondary)]">
+                  Nenhum desdobramento ou bonificação incidiu sobre suas posições no período. Clique em &ldquo;Sincronizar mercado&rdquo; para buscar eventos recentes.
+                </div>
+              ) : (
+                <div className="divide-y divide-[var(--cnt-border-subtle)]">
+                  {consolidated.appliedSplits.map((sp) => {
+                    const ov = overrideMap.get(sp.eventKey);
+                    return (
+                      <div
+                        key={sp.id}
+                        className="py-3 flex flex-wrap items-center justify-between gap-3 text-xs"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-8 h-8 rounded-[9px] bg-[var(--cnt-primary)]/14 text-[var(--cnt-accent)] flex items-center justify-center shrink-0">
+                            <GitBranch className="w-4 h-4" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => onOpenAsset(sp.ticker)}
+                                className="font-semibold text-[var(--cnt-text-primary)] hover:text-[var(--cnt-accent)] cursor-pointer"
+                              >
+                                {sp.ticker}
+                              </button>
+                              <span className="font-medium text-[var(--cnt-accent)]">
+                                {formatEventKindLabel(sp.kind)} ({sp.ratioLabel})
+                              </span>
+                              <span className="text-[var(--cnt-text-secondary)] tnum">
+                                Data-com {formatDateBr(sp.exDate)}
+                              </span>
+                              <span className="text-[10px] text-[var(--cnt-text-secondary)]">
+                                · {sp.source === 'manual' ? 'Manual' : sp.source === 'overridden' ? 'Ajustado' : 'Automático'}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-[var(--cnt-text-secondary)] tnum mt-0.5">
+                              Qtd.:{' '}
+                              <CntMaskedValue
+                                value={`${sp.qtyBefore.toLocaleString('pt-BR')} → ${sp.qtyAfter.toLocaleString('pt-BR')}`}
+                                placeholder="•• → ••"
+                              />{' '}
+                              · PM:{' '}
+                              <strong className="text-[var(--cnt-text-primary)]">
+                                {sp.avgPriceBefore.toFixed(2)} → {sp.avgPriceAfter.toFixed(2)}
+                              </strong>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {ov && onDeleteEventOverride ? (
+                            <button
+                              type="button"
+                              onClick={() => onDeleteEventOverride(ov.id)}
+                              className="min-h-[32px] px-2.5 rounded-[8px] border border-[var(--cnt-border-subtle)] text-[11px] font-medium text-[var(--cnt-text-secondary)] hover:text-[var(--cnt-text-primary)] inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              <span>Restaurar</span>
+                            </button>
+                          ) : onSaveEventOverride ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleIgnoreMarketEvent(sp.eventKey, sp.ticker, sp.kind, sp.exDate)
+                              }
+                              className="min-h-[32px] px-2.5 rounded-[8px] border border-[var(--cnt-border-subtle)] text-[11px] font-medium text-[var(--cnt-text-secondary)] hover:text-[var(--cnt-warning)] inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <EyeOff className="w-3 h-3" />
+                              <span>Ignorar</span>
+                            </button>
+                          ) : null}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </CntSectionCard>
+          )}
+
+          {/* Auto-Computed Dividends Section */}
+          {(eventsFilter === 'todos' || eventsFilter === 'proventos') && (
+            <CntSectionCard
+              title="Proventos Consolidados Automaticamente (Dividendos, JCP & Rendimentos)"
+              subtitle="Cruzamento automático entre suas negociações e a base aberta de mercado. Edite ou ignore qualquer linha se desejar."
+            >
+              {consolidated.computedDividends.length === 0 ? (
+                <div className="py-8 text-center space-y-2 text-xs text-[var(--cnt-text-secondary)]">
+                  <div>
+                    Nenhum provento automático calculado ainda para as transações atuais.
+                  </div>
+                  {onRefreshCorporateEvents && (
+                    <button
+                      type="button"
+                      onClick={onRefreshCorporateEvents}
+                      className="min-h-[36px] px-3.5 rounded-[9px] bg-[var(--cnt-primary)] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>Sincronizar proventos do mercado</span>
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[760px] text-xs">
+                    <thead>
+                      <tr className="border-b border-[var(--cnt-border-subtle)] text-[var(--cnt-text-secondary)]">
+                        <th className="text-left font-medium py-2.5 px-3">Ativo / Tipo</th>
+                        <th className="text-left font-medium py-2.5 px-3">Data-com</th>
+                        <th className="text-right font-medium py-2.5 px-3">Qtd. na data</th>
+                        <th className="text-right font-medium py-2.5 px-3">Valor/un.</th>
+                        <th className="text-right font-medium py-2.5 px-3">IR</th>
+                        <th className="text-right font-medium py-2.5 px-3">Líquido (BRL)</th>
+                        <th className="text-right font-medium py-2.5 px-3">Ações</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--cnt-border-subtle)] tnum">
+                      {consolidated.computedDividends.slice(0, 60).map((div) => {
+                        const ov = overrideMap.get(div.eventKey);
+                        return (
+                          <tr key={div.id} className="hover:bg-[var(--cnt-elevated)]/35">
+                            <td className="py-2.5 px-3">
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenAsset(div.ticker)}
+                                  className="font-semibold text-[var(--cnt-text-primary)] hover:text-[var(--cnt-accent)] cursor-pointer"
+                                >
+                                  {div.ticker}
+                                </button>
+                                <span className="text-[11px] text-[var(--cnt-text-secondary)]">
+                                  {formatEventKindLabel(div.kind)}
+                                </span>
+                                {div.source !== 'auto' && (
+                                  <span className="text-[10px] font-semibold text-[var(--cnt-accent)]">
+                                    · {div.source === 'manual' ? 'Manual' : 'Ajustado'}
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-3 text-[var(--cnt-text-secondary)]">
+                              {formatDateBr(div.exDate)}
+                            </td>
+                            <td className="py-2.5 px-3 text-right text-[var(--cnt-text-primary)]">
+                              <CntMaskedValue
+                                value={div.heldQuantity.toLocaleString('pt-BR', {
+                                  maximumFractionDigits: 2,
+                                })}
+                                placeholder="•••"
+                              />
+                            </td>
+                            <td className="py-2.5 px-3 text-right text-[var(--cnt-text-primary)]">
+                              {formatCurrency(div.amountPerShare, div.currency)}
+                            </td>
+                            <td className="py-2.5 px-3 text-right text-[var(--cnt-text-secondary)]">
+                              {div.taxRatePct > 0 ? `${div.taxRatePct}%` : 'Isento'}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-semibold text-[var(--cnt-positive)]">
+                              <CntMaskedValue value={formatBrl(div.netBrl)} placeholder="R$ •••" />
+                            </td>
+                            <td className="py-2.5 px-3 text-right">
+                              <div className="inline-flex items-center gap-1">
+                                {onSaveEventOverride && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openEditDividendModal(div)}
+                                    title="Editar valor ou IR"
+                                    className="min-h-[30px] px-2 rounded-[7px] border border-[var(--cnt-border-subtle)] hover:border-[var(--cnt-border-strong)] text-[var(--cnt-text-secondary)] hover:text-[var(--cnt-text-primary)] inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <Edit3 className="w-3 h-3" />
+                                    <span>Editar</span>
+                                  </button>
+                                )}
+                                {ov && onDeleteEventOverride ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => onDeleteEventOverride(ov.id)}
+                                    title="Restaurar cálculo automático"
+                                    className="min-h-[30px] px-2 rounded-[7px] border border-[var(--cnt-border-subtle)] text-[var(--cnt-accent)] inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <RotateCcw className="w-3 h-3" />
+                                  </button>
+                                ) : onSaveEventOverride ? (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleIgnoreMarketEvent(
+                                        div.eventKey,
+                                        div.ticker,
+                                        div.kind,
+                                        div.exDate,
+                                      )
+                                    }
+                                    title="Ignorar este evento"
+                                    className="min-h-[30px] px-2 rounded-[7px] border border-[var(--cnt-border-subtle)] text-[var(--cnt-text-secondary)] hover:text-[var(--cnt-warning)] inline-flex items-center cursor-pointer"
+                                  >
+                                    <EyeOff className="w-3 h-3" />
+                                  </button>
+                                ) : null}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </CntSectionCard>
+          )}
+
+          {/* Manual Overrides / Ignored Events Section */}
+          {eventsFilter === 'ajustados' && (
+            <CntSectionCard
+              title="Ajustes Manuais e Eventos Ignorados"
+              subtitle="Overrides salvos na sua conta (localStorage + Firestore) que prevalecem sobre os dados automáticos de mercado."
+            >
+              {corporateEventOverrides.length === 0 ? (
+                <div className="py-6 text-center text-xs text-[var(--cnt-text-secondary)]">
+                  Nenhum ajuste manual registrado. Tudo está sendo calculado automaticamente pela base de mercado.
+                </div>
+              ) : (
+                <div className="divide-y divide-[var(--cnt-border-subtle)]">
+                  {corporateEventOverrides.map((ov) => (
+                    <div
+                      key={ov.id}
+                      className="py-3 flex flex-wrap items-center justify-between gap-3 text-xs"
+                    >
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-semibold text-[var(--cnt-text-primary)]">
+                            {ov.ticker}
+                          </span>
+                          <span className="text-[var(--cnt-accent)] font-medium">
+                            {ov.action === 'ignore'
+                              ? 'Ignorado'
+                              : ov.action === 'manual'
+                                ? 'Manual'
+                                : 'Editado'}
+                          </span>
+                          {ov.kind && (
+                            <span className="text-[var(--cnt-text-secondary)]">
+                              · {formatEventKindLabel(ov.kind)}
+                            </span>
+                          )}
+                          {ov.exDate && (
+                            <span className="text-[var(--cnt-text-secondary)] tnum">
+                              · {formatDateBr(ov.exDate)}
+                            </span>
+                          )}
+                        </div>
+                        {ov.notes && (
+                          <div className="text-[11px] text-[var(--cnt-text-secondary)] mt-0.5">
+                            {ov.notes}
+                          </div>
+                        )}
+                      </div>
+                      {onDeleteEventOverride && (
+                        <button
+                          type="button"
+                          onClick={() => onDeleteEventOverride(ov.id)}
+                          className="min-h-[32px] px-3 rounded-[8px] border border-[var(--cnt-border-subtle)] hover:border-[var(--cnt-negative)] text-[11px] font-medium text-[var(--cnt-text-secondary)] hover:text-[var(--cnt-negative)] inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>Remover ajuste</span>
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CntSectionCard>
+          )}
+        </div>
       )}
 
       {/* Transaction Detail Overlay */}
@@ -1534,6 +2144,169 @@ export function FluxoRendaView({
             </div>
           </div>
         )}
+      </CntDetailOverlay>
+
+      {/* Edit / Add Manual Corporate Event Modal */}
+      <CntDetailOverlay
+        open={eventModalOpen}
+        onClose={() => setEventModalOpen(false)}
+        viewportMode={viewportMode}
+        title={editingOverrideId ? `Ajustar evento · ${evTicker}` : 'Novo evento corporativo manual'}
+        subtitle="Proventos (Dividendo, JCP, Rendimento) ou eventos de posição (Desdobramento, Bonificação, Grupamento)."
+        footer={
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setEventModalOpen(false)}
+              className="min-h-[42px] px-4 rounded-[10px] text-xs font-medium text-[var(--cnt-text-secondary)] hover:bg-[var(--cnt-elevated)] cursor-pointer"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              form="cnt-corp-event-form"
+              className="min-h-[42px] px-5 rounded-[10px] bg-[var(--cnt-primary)] text-white text-xs font-semibold cursor-pointer"
+            >
+              Salvar ajuste
+            </button>
+          </div>
+        }
+      >
+        <form id="cnt-corp-event-form" onSubmit={handleSaveEventModal} className="space-y-4">
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-[var(--cnt-text-secondary)] mb-1.5">
+                Ticker
+              </label>
+              <input
+                type="text"
+                value={evTicker}
+                disabled={Boolean(editingOverrideId)}
+                onChange={(e) => setEvTicker(e.target.value.toUpperCase())}
+                placeholder="Ex.: ITUB4"
+                className="cnt-field-well w-full min-h-[42px] px-3 rounded-[10px] text-sm font-semibold uppercase text-[var(--cnt-text-primary)] outline-none disabled:opacity-60"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[var(--cnt-text-secondary)] mb-1.5">
+                Tipo de evento
+              </label>
+              <select
+                value={evKind}
+                onChange={(e) => {
+                  const next = e.target.value as CorporateEventKind;
+                  setEvKind(next);
+                  setEvTaxRatePct(next === 'jcp' ? '15' : '0');
+                }}
+                className="cnt-field-well w-full min-h-[42px] px-3 rounded-[10px] text-sm text-[var(--cnt-text-primary)] outline-none"
+              >
+                <option value="dividend">Dividendo / Rendimento FII</option>
+                <option value="jcp">JCP (15% IR)</option>
+                <option value="split">Desdobramento / Grupamento</option>
+                <option value="bonus">Bonificação em ações</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-[var(--cnt-text-secondary)] mb-1.5">
+                Data-com / Data-ex
+              </label>
+              <input
+                type="date"
+                value={evExDate}
+                onChange={(e) => setEvExDate(e.target.value)}
+                className="cnt-field-well w-full min-h-[42px] px-3 rounded-[10px] text-sm tnum text-[var(--cnt-text-primary)] outline-none"
+              />
+            </div>
+            {evKind === 'dividend' || evKind === 'jcp' ? (
+              <div>
+                <label className="block text-xs font-medium text-[var(--cnt-text-secondary)] mb-1.5">
+                  Data de pagamento
+                </label>
+                <input
+                  type="date"
+                  value={evPaymentDate}
+                  onChange={(e) => setEvPaymentDate(e.target.value)}
+                  className="cnt-field-well w-full min-h-[42px] px-3 rounded-[10px] text-sm tnum text-[var(--cnt-text-primary)] outline-none"
+                />
+              </div>
+            ) : (
+              <div>
+                <label className="block text-xs font-medium text-[var(--cnt-text-secondary)] mb-1.5">
+                  Proporção (rótulo)
+                </label>
+                <input
+                  type="text"
+                  value={evRatioLabel}
+                  onChange={(e) => setEvRatioLabel(e.target.value)}
+                  placeholder="Ex.: 2:1 ou 110:100"
+                  className="cnt-field-well w-full min-h-[42px] px-3 rounded-[10px] text-sm tnum text-[var(--cnt-text-primary)] outline-none"
+                />
+              </div>
+            )}
+          </div>
+
+          {evKind === 'dividend' || evKind === 'jcp' ? (
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-[var(--cnt-text-secondary)] mb-1.5">
+                  Valor bruto por ação/cota
+                </label>
+                <input
+                  type="number"
+                  step="0.0001"
+                  min="0"
+                  value={evAmountPerShare}
+                  onChange={(e) => setEvAmountPerShare(e.target.value)}
+                  className="cnt-field-well w-full min-h-[42px] px-3 rounded-[10px] text-sm font-semibold tnum text-[var(--cnt-text-primary)] outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[var(--cnt-text-secondary)] mb-1.5">
+                  Alíquota de IR (%)
+                </label>
+                <input
+                  type="number"
+                  step="0.5"
+                  min="0"
+                  max="40"
+                  value={evTaxRatePct}
+                  onChange={(e) => setEvTaxRatePct(e.target.value)}
+                  className="cnt-field-well w-full min-h-[42px] px-3 rounded-[10px] text-sm font-semibold tnum text-[var(--cnt-text-primary)] outline-none"
+                />
+              </div>
+            </div>
+          ) : (
+            <div>
+              <label className="block text-xs font-medium text-[var(--cnt-text-secondary)] mb-1.5">
+                Fator multiplicador da quantidade (ex.: 2 para 2:1, 1.10 para bonificação 10%, 0.1 para grupamento 1:10)
+              </label>
+              <input
+                type="number"
+                step="0.01"
+                min="0.01"
+                value={evRatioFactor}
+                onChange={(e) => setEvRatioFactor(e.target.value)}
+                className="cnt-field-well w-full min-h-[42px] px-3 rounded-[10px] text-sm font-semibold tnum text-[var(--cnt-text-primary)] outline-none"
+              />
+            </div>
+          )}
+
+          <div>
+            <label className="block text-xs font-medium text-[var(--cnt-text-secondary)] mb-1.5">
+              Observação (opcional)
+            </label>
+            <input
+              type="text"
+              value={evNotes}
+              onChange={(e) => setEvNotes(e.target.value)}
+              placeholder="Ex.: Ajuste conforme informe da corretora"
+              className="cnt-field-well w-full min-h-[42px] px-3 rounded-[10px] text-sm text-[var(--cnt-text-primary)] outline-none"
+            />
+          </div>
+        </form>
       </CntDetailOverlay>
     </div>
   );

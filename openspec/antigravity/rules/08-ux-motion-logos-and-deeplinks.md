@@ -43,12 +43,13 @@
 
 ## 4. Logos Reais das Empresas via Proxy (`/api/market/logo/:ticker`)
 
-- **Fonte Oficial:** `GET ${API_BASE_URL}/api/market/logo/{TICKER}` (endpoint pronto e cacheado em 24h no Cloud Run/Express cobrindo B3 via `icons.brapi.dev`, EUA via FMP, cripto via CoinCap e mapa curado de domínios oficiais).
+- **Fonte Oficial:** `GET ${API_BASE_URL}/api/market/logo/{TICKER}` (endpoint pronto e cacheado em 24h no Cloud Run/Express cobrindo B3 e EUA principais via `icons.brapi.dev`, demais EUA via FMP, cripto via CoinCap e mapa curado de domínios oficiais).
+- **REGRA CRÍTICA (NUNCA USAR `brandCode`):** Passar **SEMPRE** o `ticker` real de bolsa (`ITUB4`, `BBAS3`, `HGLG11`, `MXRF11`, `AAPL`, `MSFT`, `VOO`, `SCHD`) na URL `/api/market/logo/{TICKER}` — **NUNCA** fazer fallback para as iniciais `brandCode` de 2 letras (`IT`, `BB`, `MS`, `MX`, `AP`), pois colidem com ações americanas completamente diferentes!
 - **Renderização no Flutter (`CntAssetLogo`):**
-  - Instalar `flutter_svg` (`flutter pub add flutter_svg`) para renderizar respostas `image/svg+xml` (B3) e `Image.network` para `image/png`/`image/webp` (EUA/Cripto), ou usar um pequeno `FutureBuilder`/cache em memória que inspeciona os bytes (`<svg` -> `SvgPicture.memory`, senão `Image.memory`)!
-  - Exibir o logo dentro de um medalhão limpo branco (`#FFFFFF`, `borderRadius: 10`, padding interno `16%`) para garantir alto contraste de logos escuros no tema Obsidian Dark.
+  - Instalar `flutter_svg` (`flutter pub add flutter_svg`) para renderizar respostas `image/svg+xml` (B3, `AAPL`, `MSFT`) e `Image.memory`/`Image.network` para `image/png`/`image/webp` (`VOO`, `SCHD`, `NVDA`, cripto), inspecionando os bytes ou o `Content-Type` (`image/svg+xml` -> `SvgPicture.memory`, senão `Image.memory`).
+  - Exibir dentro de `ClipRRect(borderRadius: BorderRadius.circular(10))` com fundo branco (`#FFFFFF`) e **`EdgeInsets.zero`** (`BoxFit.contain`), pois os SVGs da Brapi já possuem fundo quadrado oficial `56×56` edge-to-edge com `viewBox` garantido pelo backend.
   - **Cache negativo em sessão:** se retornar `404` (ou para prefixos `TD-`, `LFT-`, `CDB-`, `VGBL-`), exibir imediatamente o **monograma estilizado** com a cor da classe sem repetir requisições nem piscar!
-  - Aplicar `CntAssetLogo` com `ticker` real em: `Visão Geral`, `Meus Ativos`, `Proventos/Extrato`, `Heatmap`, `Risco/Cerrado`, `Explorar (Screener, FIIs, Comparador, Alertas)`, `Simulador FIRE (Número Mágico)`, `⌘K CommandBar` e `Lançamento Rápido`.
+  - Aplicar `CntAssetLogo` com `ticker` real obrigatório em: `Visão Geral`, `Meus Ativos`, `Proventos/Extrato`, `Heatmap`, `Risco/Cerrado`, `Explorar (Screener, FIIs, Comparador, Alertas)`, `Simulador FIRE (Número Mágico)`, `⌘K CommandBar` e `Lançamento Rápido`.
 
 ---
 

@@ -1,4 +1,9 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
+import {
+  fetchProtectedLogoUrl,
+  getCachedProtectedLogoUrl,
+  isProtectedLogoKnownFailed,
+} from '../services/apiClient';
 import { ChevronDown, Info, RotateCcw, Search, SlidersHorizontal, X } from 'lucide-react';
 import type { ActiveFilterChip, FinancialStatus, ViewportMode } from '../types';
 import { useBodyScrollLock } from '../utils/scrollLock';
@@ -79,42 +84,74 @@ export function BrandMark({ size = 28 }: { size?: number }) {
   );
 }
 
-const FAILED_LOGO_KEYS = new Set<string>();
 const NON_LOGO_PREFIXES = ['TD-', 'LFT', 'NTN', 'LTN', 'CDB', 'LCI', 'LCA', 'VGBL', 'PGBL', 'PREV', 'CRI-', 'CRA-'];
 
-/** Real Company/Asset Logo via cached backend proxy (/api/market/logo/:ticker) with zero-flash monogram fallback */
+/** Real Company/Asset Logo via authenticated backend proxy (/api/market/logo/:ticker) with zero-flash monogram fallback */
 export function CntAssetLogo({
+  ticker,
   code,
   bg,
   fg,
   size = 'md',
-  ticker,
 }: {
+  ticker: string;
   code: string;
   bg: string;
   fg: string;
   size?: 'sm' | 'md' | 'lg';
-  ticker?: string;
 }) {
-  const lookupKey = (ticker || code || '').trim().toUpperCase().replace(/\.SA$/i, '');
+  // CRITICAL: Always resolve logos from the real exchange ticker — NEVER fall back to 2-letter brandCode monograms!
+  const lookupKey = (ticker || '').trim().toUpperCase().replace(/\.SA$/i, '');
   const canTryRemote =
-    lookupKey.length >= 2 &&
+    lookupKey.length >= 1 &&
     lookupKey.length <= 14 &&
     /^[A-Z0-9.-]+$/.test(lookupKey) &&
     !NON_LOGO_PREFIXES.some((p) => lookupKey.startsWith(p)) &&
-    !FAILED_LOGO_KEYS.has(lookupKey);
+    !isProtectedLogoKnownFailed(lookupKey);
 
+  const [blobSrc, setBlobSrc] = useState<string | null>(() =>
+    canTryRemote ? getCachedProtectedLogoUrl(lookupKey) : null,
+  );
   const [imgFailed, setImgFailed] = useState(!canTryRemote);
-  const [imgLoaded, setImgLoaded] = useState(false);
+  const [imgLoaded, setImgLoaded] = useState(Boolean(blobSrc));
 
   useEffect(() => {
-    setImgFailed(!canTryRemote);
+    if (!canTryRemote) {
+      setBlobSrc(null);
+      setImgFailed(true);
+      setImgLoaded(false);
+      return;
+    }
+
+    const cached = getCachedProtectedLogoUrl(lookupKey);
+    if (cached) {
+      setBlobSrc(cached);
+      setImgFailed(false);
+      setImgLoaded(true);
+      return;
+    }
+
+    let cancelled = false;
+    setBlobSrc(null);
+    setImgFailed(false);
     setImgLoaded(false);
+
+    void fetchProtectedLogoUrl(lookupKey).then((resolvedUrl) => {
+      if (cancelled) return;
+      if (resolvedUrl) {
+        setBlobSrc(resolvedUrl);
+      } else {
+        setImgFailed(true);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
   }, [lookupKey, canTryRemote]);
 
   const dim =
     size === 'sm' ? 'w-9 h-9 text-[11px]' : size === 'lg' ? 'w-12 h-12 text-sm' : 'w-10 h-10 text-xs';
-  const imgPad = size === 'sm' ? 'p-1.5' : size === 'lg' ? 'p-2' : 'p-1.5';
 
   return (
     <div
@@ -126,19 +163,18 @@ export function CntAssetLogo({
       aria-hidden="true"
     >
       {(!imgLoaded || imgFailed) && <span>{code}</span>}
-      {!imgFailed && (
+      {!imgFailed && blobSrc && (
         <img
-          src={`/api/market/logo/${encodeURIComponent(lookupKey)}`}
+          src={blobSrc}
           alt=""
           referrerPolicy="no-referrer"
           loading="lazy"
           decoding="async"
           onLoad={() => setImgLoaded(true)}
           onError={() => {
-            FAILED_LOGO_KEYS.add(lookupKey);
             setImgFailed(true);
           }}
-          className={`absolute inset-0 w-full h-full object-contain ${imgPad} transition-opacity duration-200 ${
+          className={`absolute inset-0 w-full h-full object-contain transition-opacity duration-200 ${
             imgLoaded ? 'opacity-100' : 'opacity-0'
           }`}
         />

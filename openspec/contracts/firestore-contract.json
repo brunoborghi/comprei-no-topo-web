@@ -1,5 +1,5 @@
 {
-  "version": "1.0.0",
+  "version": "1.1.0",
   "firebase": {
     "projectId": "manifest-camera-vlhpf",
     "firestoreDatabaseId": "ai-studio-compreinotopo-d38a7977-39d6-49f9-a2bb-429b57ab36c8",
@@ -12,7 +12,8 @@
       "assets": 150,
       "transactions": 250,
       "customProducts": 100,
-      "priceAlerts": 100
+      "priceAlerts": 100,
+      "corporateEventOverrides": 200
     },
     "docIdSanitization": "Regex [^a-zA-Z0-9_-] replaced with '_', max length 64.",
     "timestamps": "Use FieldValue.serverTimestamp() on createdAt (preserve existing on update) and updatedAt."
@@ -21,7 +22,10 @@
     "AssetClass": [
       "Ações BR",
       "FIIs",
+      "ETFs",
+      "BDRs",
       "Stocks EUA",
+      "Cripto",
       "Tesouro",
       "Renda Fixa",
       "Previdência / Outros"
@@ -47,6 +51,8 @@
       "below_graham",
       "pvp_below"
     ],
+    "CorporateEventKind": ["dividend", "jcp", "split", "bonus"],
+    "CorporateEventOverrideAction": ["override", "ignore", "manual"],
     "ThemeMode": ["dark", "light"],
     "DensityMode": ["confortavel", "compacta"]
   },
@@ -154,6 +160,27 @@
         "targetValue": { "dart": "double", "required": true },
         "note": { "dart": "String", "required": true, "maxLength": 200 },
         "active": { "dart": "bool", "required": true },
+        "createdAt": { "dart": "DateTime", "firestore": "Timestamp", "required": true },
+        "updatedAt": { "dart": "DateTime", "firestore": "Timestamp", "required": true }
+      }
+    },
+    "corporateEventOverrides": {
+      "path": "/users/{userId}/corporateEventOverrides/{overrideId}",
+      "dartEntity": "CorporateEventOverrideEntity",
+      "fields": {
+        "ownerId": { "dart": "String", "required": true, "maxLength": 128 },
+        "eventKey": { "dart": "String", "required": true, "maxLength": 96 },
+        "ticker": { "dart": "String", "required": true, "maxLength": 24 },
+        "kind": { "dart": "String", "enum": "CorporateEventKind", "required": true },
+        "action": { "dart": "String", "enum": "CorporateEventOverrideAction", "required": true },
+        "exDate": { "dart": "String", "format": "YYYY-MM-DD", "required": true, "maxLength": 10 },
+        "paymentDate": { "dart": "String?", "format": "YYYY-MM-DD", "required": false, "maxLength": 10 },
+        "amountPerShare": { "dart": "double?", "required": false },
+        "totalOverrideBrl": { "dart": "double?", "required": false },
+        "numerator": { "dart": "double?", "required": false },
+        "denominator": { "dart": "double?", "required": false },
+        "taxRatePct": { "dart": "double?", "required": false },
+        "notes": { "dart": "String", "required": true, "maxLength": 240 },
         "createdAt": { "dart": "DateTime", "firestore": "Timestamp", "required": true },
         "updatedAt": { "dart": "DateTime", "firestore": "Timestamp", "required": true }
       }

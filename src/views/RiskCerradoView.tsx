@@ -235,6 +235,7 @@ export function RiskCerradoView({
                         className="flex items-center gap-2.5 text-left cursor-pointer group"
                       >
                         <CntAssetLogo
+                          ticker={row.asset.ticker}
                           code={row.asset.brandCode}
                           bg={row.asset.brandBg}
                           fg={row.asset.brandFg}

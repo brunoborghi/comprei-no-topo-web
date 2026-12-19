@@ -278,6 +278,7 @@ export function FiiRadarView({
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <CntAssetLogo
+                        ticker={sec.ticker}
                         code={sec.brandCode}
                         bg={sec.brandBg}
                         fg={sec.brandFg}
@@ -423,6 +424,7 @@ export function FiiRadarView({
                           className="flex items-center gap-2.5 text-left cursor-pointer group"
                         >
                           <CntAssetLogo
+                            ticker={sec.ticker}
                             code={sec.brandCode}
                             bg={sec.brandBg}
                             fg={sec.brandFg}

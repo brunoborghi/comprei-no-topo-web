@@ -925,14 +925,12 @@ class CntAssetLogo extends StatefulWidget {
 class _CntAssetLogoState extends State<CntAssetLogo> {
   late bool _failed;
 
+  // CRITICAL: Always resolve logos from the real exchange ticker — NEVER fall back to 2-letter brandCode!
   String get _lookupKey =>
-      (widget.ticker.isNotEmpty ? widget.ticker : widget.code)
-          .trim()
-          .toUpperCase()
-          .replaceAll('.SA', '');
+      widget.ticker.trim().toUpperCase().replaceAll('.SA', '');
 
   bool get _canFetch =>
-      _lookupKey.length >= 2 &&
+      _lookupKey.isNotEmpty &&
       _lookupKey.length <= 14 &&
       !CntAssetLogo._nonLogoPrefixes.any((p) => _lookupKey.startsWith(p)) &&
       !CntAssetLogo._failedTickers.contains(_lookupKey) &&
@@ -947,7 +945,7 @@ class _CntAssetLogoState extends State<CntAssetLogo> {
   @override
   void didUpdateWidget(covariant CntAssetLogo oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.ticker != widget.ticker || oldWidget.code != widget.code) {
+    if (oldWidget.ticker != widget.ticker) {
       _failed = !_canFetch;
     }
   }
@@ -984,12 +982,14 @@ class _CntAssetLogoState extends State<CntAssetLogo> {
         : widget.apiBaseUrl;
     final url = '$base/api/market/logo/${Uri.encodeComponent(_lookupKey)}';
 
+    // NOTE: B3/AAPL/MSFT responses are full-bleed 56x56 SVGs (`image/svg+xml`);
+    // render them with `flutter_svg` (SvgPicture.memory after checking Content-Type)
+    // and raster PNG/WebP responses with `Image.memory` / `Image.network` with zero outer padding.
     return ClipRRect(
       borderRadius: radius,
       child: Container(
         width: widget.size,
         height: widget.size,
-        padding: EdgeInsets.all(widget.size * 0.16),
         decoration: BoxDecoration(
           color: Colors.white,
           borderRadius: radius,

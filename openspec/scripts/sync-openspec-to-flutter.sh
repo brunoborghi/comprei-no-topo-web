@@ -49,13 +49,33 @@ if [[ ! -d "$SOURCE_OPENSPEC" ]]; then
   exit 1
 fi
 
-echo "[OpenSpec Sync] Atualizando ./openspec/..."
+echo "[OpenSpec Sync] Atualizando ./openspec/ (preservando overrides locais do Flutter)..."
 mkdir -p ./openspec
 if command -v rsync >/dev/null 2>&1; then
-  rsync -a --delete --exclude='_web_ref' "$SOURCE_OPENSPEC/" ./openspec/
+  rsync -a --delete \
+    --exclude='_web_ref' \
+    --exclude='flutter-overrides.md' \
+    --exclude='flutter-divergence-report.md' \
+    "$SOURCE_OPENSPEC/" ./openspec/
 else
-  find ./openspec -mindepth 1 -maxdepth 1 ! -name '_web_ref' -exec rm -rf {} +
+  find ./openspec -mindepth 1 -maxdepth 1 \
+    ! -name '_web_ref' \
+    ! -name 'flutter-overrides.md' \
+    ! -name 'flutter-divergence-report.md' \
+    -exec rm -rf {} +
   cp -R "$SOURCE_OPENSPEC/." ./openspec/
+fi
+
+# Garante arquivo de registro de customizações manuais do Flutter (nunca sobrescrito)
+if [[ ! -f ./openspec/flutter-overrides.md ]]; then
+  cat <<'EOF' > ./openspec/flutter-overrides.md
+# Flutter Local Overrides (Protegido contra sobrescrita)
+
+Registre aqui ajustes manuais feitos diretamente no projeto Flutter (Repo B) que devem ser preservados durante `/sync-openspec` e `/reconcile-flutter-changes`.
+
+## Alterações Manuais Ativas
+- (Exemplo) `lib/features/live_market/...`: ajustes locais de gesto/layout.
+EOF
 fi
 
 # Espelho somente-leitura das telas React reais para paridade visual 1:1 no Antigravity
@@ -63,7 +83,7 @@ if [[ -d "$REPO_ROOT/src" ]]; then
   echo "[OpenSpec Sync] Atualizando espelho visual somente-leitura ./openspec/_web_ref/src/..."
   rm -rf ./openspec/_web_ref
   mkdir -p ./openspec/_web_ref/src
-  for sub in views components utils; do
+  for sub in views components utils services; do
     if [[ -d "$REPO_ROOT/src/$sub" ]]; then
       cp -R "$REPO_ROOT/src/$sub" "./openspec/_web_ref/src/$sub"
     fi
@@ -75,12 +95,12 @@ if [[ -d "$REPO_ROOT/src" ]]; then
   fi
 fi
 
-echo "[OpenSpec Sync] Atualizando AGENTS.md e .agents/ para o Google Antigravity..."
+echo "[OpenSpec Sync] Atualizando AGENTS.md e .agents/ (preservando .agents/local/)..."
 if [[ -f ./openspec/antigravity/AGENTS.md ]]; then
   cp ./openspec/antigravity/AGENTS.md ./AGENTS.md
 fi
 
-mkdir -p ./.agents/rules ./.agents/workflows
+mkdir -p ./.agents/rules ./.agents/workflows ./.agents/local
 if [[ -d ./openspec/antigravity/rules ]]; then
   rm -rf ./.agents/rules/*
   cp -R ./openspec/antigravity/rules/. ./.agents/rules/
@@ -108,10 +128,12 @@ if [[ -d ./openspec/antigravity/assets/branding ]]; then
 fi
 
 chmod +x ./openspec/scripts/sync-openspec-to-flutter.sh 2>/dev/null || true
+chmod +x ./openspec/scripts/export-flutter-snapshot.sh 2>/dev/null || true
 
 echo ""
-echo "[OpenSpec Sync] Sincronizacao concluida com sucesso!"
+echo "[OpenSpec Sync] Sincronizacao segura concluida!"
 echo "  - Specs, contratos e blueprints: ./openspec/"
+echo "  - Arquivos locais PRESERVADOS: ./lib/, ./.agents/local/, ./openspec/flutter-overrides.md"
 echo "  - Espelho visual React (somente-leitura): ./openspec/_web_ref/src/"
 echo "  - TradingView Lightweight Charts v5 local: ./assets/charts/"
 echo "  - Constituicao, regras e workflows Antigravity: ./AGENTS.md e ./.agents/"
@@ -120,7 +142,8 @@ if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   echo "Resumo de alteracoes detectadas (git status):"
   git status --short openspec/ AGENTS.md .agents/ assets/charts/ || true
   echo ""
-  echo "Proximo passo no Google Antigravity:"
-  echo "  1) Para alinhar visual + TradingView + Syncfusion: /align-visual-parity"
-  echo "  2) Para analisar novas mudancas de spec: /sync-openspec"
+  echo "Proximos passos recomendados no Google Antigravity:"
+  echo "  1) Se voce alterou telas manualmente no Flutter: /reconcile-flutter-changes"
+  echo "  2) Para enviar um resumo das suas mudancas Flutter ao Repo A: ./openspec/scripts/export-flutter-snapshot.sh"
+  echo "  3) Para analisar novas mudancas de spec: /sync-openspec"
 fi

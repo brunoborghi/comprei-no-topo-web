@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { apiFetch } from '../services/apiClient';
 import {
   AreaSeries,
   CandlestickSeries,
@@ -358,7 +359,7 @@ export function LiveMarketView({
   const fetchIndices = useCallback(async () => {
     try {
       const symbols = GLOBAL_INDICES.map((i) => i.symbol).join(',');
-      const res = await fetch(`/api/market/quotes?tickers=${encodeURIComponent(symbols)}`);
+      const res = await apiFetch(`/api/market/quotes?tickers=${encodeURIComponent(symbols)}`);
       if (!res.ok) return;
       const json = (await res.json()) as { quotes?: Record<string, LiveQuoteEntry> };
       if (json.quotes) {
@@ -386,7 +387,7 @@ export function LiveMarketView({
           )}&range=${encodeURIComponent(activeTimeframe.range)}&interval=${encodeURIComponent(
             activeTimeframe.interval,
           )}`;
-          const res = await fetch(url, { signal: controller.signal });
+          const res = await apiFetch(url, { signal: controller.signal });
           const json = (await res.json()) as CandleResponsePayload & { error?: string };
           if (controller.signal.aborted) return;
           if (!res.ok || !json.bars || json.bars.length === 0) {
@@ -418,7 +419,7 @@ export function LiveMarketView({
         )}&range=${encodeURIComponent(activeTimeframe.range)}&interval=${encodeURIComponent(
           activeTimeframe.interval,
         )}`;
-        const res = await fetch(url);
+        const res = await apiFetch(url);
         const json = (await res.json()) as CandleResponsePayload & { error?: string };
         if (res.ok && json.bars && json.bars.length > 0) {
           setCandleData(json);
@@ -482,7 +483,7 @@ export function LiveMarketView({
     setSearchLoading(true);
     const t = window.setTimeout(async () => {
       try {
-        const res = await fetch(`/api/market/search?q=${encodeURIComponent(q)}`);
+        const res = await apiFetch(`/api/market/search?q=${encodeURIComponent(q)}`);
         if (!res.ok) throw new Error('search failed');
         const json = (await res.json()) as { items?: MarketSearchItem[] };
         if (!cancelled) {

@@ -3,6 +3,11 @@ import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
+import {
+  createCorsMiddleware,
+  createInvestorAuthMiddleware,
+  registerAuthAndScalarRoutes,
+} from './serverAuth';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -13,13 +18,40 @@ const isProduction = process.env.NODE_ENV === 'production';
 // Strict symbol allowlist pattern (blocks URL injection, path traversal, and arbitrary hosts)
 const SYMBOL_REGEX = /^[\^A-Z0-9.=_-]{1,16}$/;
 const FREE_BRAPI_TICKERS = new Set(['PETR4', 'VALE3', 'ITUB4', 'MGLU3']);
-const NON_EXCHANGE_PREFIXES = ['TD-', 'CDB-'];
+const NON_EXCHANGE_PREFIXES = ['TD-', 'CDB-', 'LCI-', 'LCA-', 'LFT', 'NTN', 'LTN', 'VGBL', 'PGBL', 'PREV', 'CRI-', 'CRA-'];
+const CRYPTO_BASE_TICKERS = new Set([
+  'BTC', 'ETH', 'SOL', 'BNB', 'XRP', 'ADA', 'DOGE', 'AVAX', 'LINK', 'LTC', 'DOT', 'MATIC', 'POL', 'TRX', 'UNI',
+]);
+const KNOWN_B3_ETFS = new Set([
+  'BOVA11', 'IVVB11', 'SMAL11', 'HASH11', 'DIVO11', 'IMAB11', 'NASD11', 'SPXI11', 'GOLD11',
+  'B5P211', 'XFIX11', 'FIXA11', 'LFTS11', 'QBTC11', 'QETH11', 'WRLD11', 'NDIV11', 'IRFM11',
+  'TECK11', 'MATB11', 'FIND11', 'BRAX11', 'PIBB11', 'SMALL11', 'GOVE11', 'ECOO11', 'EURP11',
+  'XINA11', 'ACWI11', 'SVAL11', 'BOVV11', 'BOVB11', 'BBSD11', 'DEFI11', 'WEB311',
+]);
+
+function getBrapiToken(): string | null {
+  const token = (process.env.BRAPI_TOKEN || '').trim();
+  if (!token || token === 'MY_BRAPI_TOKEN') return null;
+  return token;
+}
 
 const ALLOWED_RANGES = new Set(['1d', '5d', '1mo', '3mo', '6mo', '1y', '2y', '5y', 'ytd']);
+const ALLOWED_EVENT_RANGES = new Set(['1y', '2y', '5y', '10y', 'max']);
 const ALLOWED_INTERVALS = new Set(['1m', '2m', '5m', '15m', '30m', '60m', '1h', '1d', '1wk', '1mo']);
 const INTRADAY_INTERVALS = new Set(['1m', '2m', '5m', '15m', '30m', '60m', '1h']);
 
 const YAHOO_HOSTS = ['https://query1.finance.yahoo.com', 'https://query2.finance.yahoo.com'] as const;
+
+type ServerAssetClass =
+  | 'Ações BR'
+  | 'FIIs'
+  | 'ETFs'
+  | 'BDRs'
+  | 'Stocks EUA'
+  | 'Cripto'
+  | 'Tesouro'
+  | 'Renda Fixa'
+  | 'Previdência / Outros';
 
 interface LiveQuoteEntry {
   ticker: string;
@@ -63,16 +95,74 @@ interface SearchResultItem {
   name: string;
   exchange: string;
   quoteType: string;
+  assetClass?: ServerAssetClass;
+  currency?: 'BRL' | 'USD';
+  sector?: string;
+  price?: number | null;
+  changePct?: number | null;
+  volume?: number | null;
+  marketCap?: number | null;
+}
+
+interface ServerCorporateEvent {
+  id: string;
+  ticker: string;
+  kind: 'dividend' | 'jcp' | 'split' | 'bonus';
+  exDate: string; // YYYY-MM-DD
+  paymentDate: string | null;
+  amountPerShare: number | null;
+  numerator: number | null;
+  denominator: number | null;
+  splitRatio: string | null;
+  currency: 'BRL' | 'USD';
+  source: 'yahoo' | 'brapi';
+  label: string;
+}
+
+interface DynamicAssetProfilePayload {
+  ticker: string;
+  name: string;
+  assetClass: ServerAssetClass;
+  sector: string;
+  exchange: string;
+  currency: 'BRL' | 'USD';
+  price: number;
+  changePct: number | null;
+  sparkline: number[];
+  fiftyTwoWeekHigh: number | null;
+  fiftyTwoWeekLow: number | null;
+  dy12m: number | null;
+  annualDps5y: number[];
+  fundamentals: {
+    pl: number | null;
+    pvp: number | null;
+    lpa: number | null;
+    vpa: number | null;
+    valorMercadoBi: number | null;
+    liquidezMediaM: number | null;
+    roePct: number | null;
+    dividendYieldPct: number | null;
+  };
+  events: ServerCorporateEvent[];
+  source: 'yahoo' | 'brapi' | 'hybrid';
+  brapiEnhanced: boolean;
+  fetchedAt: string;
 }
 
 const quoteCache = new Map<string, { entry: LiveQuoteEntry; expiresAt: number }>();
 const candleCache = new Map<string, { data: CandleResponsePayload; expiresAt: number }>();
 const searchCache = new Map<string, { items: SearchResultItem[]; expiresAt: number }>();
+const catalogCache = new Map<string, { items: SearchResultItem[]; totalCount: number; sectors: string[]; expiresAt: number }>();
+const eventsCache = new Map<string, { events: ServerCorporateEvent[]; expiresAt: number }>();
+const profileCache = new Map<string, { profile: DynamicAssetProfilePayload; expiresAt: number }>();
 
 const QUOTE_CACHE_TTL_MS = 12 * 1000;
 const INTRADAY_CANDLE_TTL_MS = 12 * 1000;
 const DAILY_CANDLE_TTL_MS = 60 * 1000;
 const SEARCH_CACHE_TTL_MS = 60 * 1000;
+const CATALOG_CACHE_TTL_MS = 15 * 60 * 1000;
+const EVENTS_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const PROFILE_CACHE_TTL_MS = 10 * 60 * 1000;
 
 function isSafeSymbol(symbol: string): boolean {
   return SYMBOL_REGEX.test(symbol) && !symbol.includes('..');
@@ -82,10 +172,49 @@ function isBrazilianExchangeTicker(ticker: string): boolean {
   return /^[A-Z][A-Z0-9]{3}(3|4|5|6|7|8|11|12|13|31|32|33|34|35|39)$/.test(ticker);
 }
 
+function classifyMarketTicker(
+  ticker: string,
+  meta?: { brapiType?: string | null; brapiSubType?: string | null; quoteType?: string | null; exchange?: string | null },
+): { assetClass: ServerAssetClass; currency: 'BRL' | 'USD' } {
+  const upper = ticker.trim().toUpperCase().replace(/\.SA$/i, '');
+  const baseCrypto = upper.replace(/-(USD|BRL)$/i, '');
+  if (
+    meta?.quoteType === 'CRYPTOCURRENCY' ||
+    upper.endsWith('-USD') ||
+    upper.endsWith('-BRL') ||
+    CRYPTO_BASE_TICKERS.has(baseCrypto)
+  ) {
+    return { assetClass: 'Cripto', currency: upper.endsWith('-BRL') ? 'BRL' : 'USD' };
+  }
+  if (meta?.brapiType === 'bdr' || /^[A-Z]{4}(32|33|34|35|39)$/.test(upper)) {
+    return { assetClass: 'BDRs', currency: 'BRL' };
+  }
+  if (KNOWN_B3_ETFS.has(upper) || meta?.brapiSubType === 'etf') {
+    return { assetClass: 'ETFs', currency: 'BRL' };
+  }
+  if (
+    meta?.brapiType === 'fund' ||
+    meta?.brapiSubType === 'fii' ||
+    (/^[A-Z]{4}11$/.test(upper) && !KNOWN_B3_ETFS.has(upper))
+  ) {
+    return { assetClass: 'FIIs', currency: 'BRL' };
+  }
+  if (isBrazilianExchangeTicker(upper) || meta?.exchange === 'B3' || meta?.exchange === 'SAO') {
+    return { assetClass: 'Ações BR', currency: 'BRL' };
+  }
+  if (meta?.quoteType === 'ETF') {
+    return { assetClass: 'ETFs', currency: 'USD' };
+  }
+  return { assetClass: 'Stocks EUA', currency: 'USD' };
+}
+
 function toYahooCandidates(inputSymbol: string): string[] {
   const upper = inputSymbol.trim().toUpperCase();
   if (upper === 'IFIX' || upper === '^IFIX' || upper === 'IFIX.SA') {
     return ['XFIX11.SA', 'IFIX.SA'];
+  }
+  if (CRYPTO_BASE_TICKERS.has(upper)) {
+    return [`${upper}-USD`, upper];
   }
   if (upper.includes('.') || upper.startsWith('^') || upper.includes('=') || upper.includes('-')) {
     return [upper];
@@ -370,6 +499,119 @@ async function fetchCandles(
   return null;
 }
 
+const GLOBAL_DISCOVERY_PRESETS: SearchResultItem[] = [
+  { symbol: 'AAPL', displayTicker: 'AAPL', name: 'Apple Inc.', exchange: 'NASDAQ', quoteType: 'EQUITY', assetClass: 'Stocks EUA', currency: 'USD', sector: 'Tecnologia' },
+  { symbol: 'MSFT', displayTicker: 'MSFT', name: 'Microsoft Corporation', exchange: 'NASDAQ', quoteType: 'EQUITY', assetClass: 'Stocks EUA', currency: 'USD', sector: 'Tecnologia' },
+  { symbol: 'NVDA', displayTicker: 'NVDA', name: 'NVIDIA Corporation', exchange: 'NASDAQ', quoteType: 'EQUITY', assetClass: 'Stocks EUA', currency: 'USD', sector: 'Semicondutores' },
+  { symbol: 'GOOGL', displayTicker: 'GOOGL', name: 'Alphabet Inc.', exchange: 'NASDAQ', quoteType: 'EQUITY', assetClass: 'Stocks EUA', currency: 'USD', sector: 'Tecnologia' },
+  { symbol: 'AMZN', displayTicker: 'AMZN', name: 'Amazon.com Inc.', exchange: 'NASDAQ', quoteType: 'EQUITY', assetClass: 'Stocks EUA', currency: 'USD', sector: 'Consumo & Cloud' },
+  { symbol: 'META', displayTicker: 'META', name: 'Meta Platforms Inc.', exchange: 'NASDAQ', quoteType: 'EQUITY', assetClass: 'Stocks EUA', currency: 'USD', sector: 'Tecnologia' },
+  { symbol: 'VOO', displayTicker: 'VOO', name: 'Vanguard S&P 500 ETF', exchange: 'NYSE Arca', quoteType: 'ETF', assetClass: 'ETFs', currency: 'USD', sector: 'Índice S&P 500' },
+  { symbol: 'SCHD', displayTicker: 'SCHD', name: 'Schwab US Dividend Equity ETF', exchange: 'NYSE Arca', quoteType: 'ETF', assetClass: 'ETFs', currency: 'USD', sector: 'Dividendos EUA' },
+  { symbol: 'QQQ', displayTicker: 'QQQ', name: 'Invesco QQQ Trust (Nasdaq-100)', exchange: 'NASDAQ', quoteType: 'ETF', assetClass: 'ETFs', currency: 'USD', sector: 'Índice Nasdaq-100' },
+  { symbol: 'O', displayTicker: 'O', name: 'Realty Income Corporation', exchange: 'NYSE', quoteType: 'EQUITY', assetClass: 'Stocks EUA', currency: 'USD', sector: 'REIT Mensal' },
+  { symbol: 'KO', displayTicker: 'KO', name: 'The Coca-Cola Company', exchange: 'NYSE', quoteType: 'EQUITY', assetClass: 'Stocks EUA', currency: 'USD', sector: 'Consumo Básico' },
+  { symbol: 'BTC-USD', displayTicker: 'BTC', name: 'Bitcoin', exchange: 'Crypto', quoteType: 'CRYPTOCURRENCY', assetClass: 'Cripto', currency: 'USD', sector: 'Criptoativos' },
+  { symbol: 'ETH-USD', displayTicker: 'ETH', name: 'Ethereum', exchange: 'Crypto', quoteType: 'CRYPTOCURRENCY', assetClass: 'Cripto', currency: 'USD', sector: 'Criptoativos' },
+  { symbol: 'SOL-USD', displayTicker: 'SOL', name: 'Solana', exchange: 'Crypto', quoteType: 'CRYPTOCURRENCY', assetClass: 'Cripto', currency: 'USD', sector: 'Criptoativos' },
+  { symbol: 'BNB-USD', displayTicker: 'BNB', name: 'BNB', exchange: 'Crypto', quoteType: 'CRYPTOCURRENCY', assetClass: 'Cripto', currency: 'USD', sector: 'Criptoativos' },
+  { symbol: 'XRP-USD', displayTicker: 'XRP', name: 'XRP', exchange: 'Crypto', quoteType: 'CRYPTOCURRENCY', assetClass: 'Cripto', currency: 'USD', sector: 'Criptoativos' },
+  { symbol: 'LINK-USD', displayTicker: 'LINK', name: 'Chainlink', exchange: 'Crypto', quoteType: 'CRYPTOCURRENCY', assetClass: 'Cripto', currency: 'USD', sector: 'Criptoativos' },
+];
+
+async function fetchBrapiCatalog(params: {
+  search?: string;
+  type?: 'stock' | 'fund' | 'bdr' | '';
+  sector?: string;
+  limit?: number;
+  page?: number;
+}): Promise<{ items: SearchResultItem[]; totalCount: number; sectors: string[] }> {
+  const cacheKey = JSON.stringify(params);
+  const cached = catalogCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return { items: cached.items, totalCount: cached.totalCount, sectors: cached.sectors };
+  }
+
+  const url = new URL('https://brapi.dev/api/quote/list');
+  const sortBy = params.type === 'stock' && !params.search ? 'market_cap_basic' : 'volume';
+  url.searchParams.set('sortBy', sortBy);
+  url.searchParams.set('sortOrder', 'desc');
+  url.searchParams.set('limit', String(Math.min(Math.max(params.limit || 40, 1), 60)));
+  if (params.page && params.page > 1) url.searchParams.set('page', String(params.page));
+  if (params.search) url.searchParams.set('search', params.search);
+  if (params.type) url.searchParams.set('type', params.type);
+  if (params.sector) url.searchParams.set('sector', params.sector);
+  const token = getBrapiToken();
+  if (token) url.searchParams.set('token', token);
+
+  try {
+    const res = await fetchWithTimeout(url.toString(), 4500);
+    if (!res.ok) return { items: [], totalCount: 0, sectors: [] };
+    const json = (await res.json()) as {
+      stocks?: Array<{
+        stock?: string;
+        name?: string;
+        close?: number | null;
+        change?: number | null;
+        volume?: number | null;
+        market_cap?: number | null;
+        sector?: string | null;
+        type?: string | null;
+        subType?: string | null;
+      }>;
+      totalCount?: number;
+      availableSectors?: string[];
+    };
+
+    const items: SearchResultItem[] = [];
+    for (const s of json.stocks || []) {
+      const sym = String(s.stock || '').trim().toUpperCase();
+      if (!sym || !isSafeSymbol(sym)) continue;
+      // Skip fractional-lot duplicates like PETR4F from catalog/search results
+      if (/^[A-Z]{4}\d{1,2}F$/.test(sym)) continue;
+      const rawName = String(s.name || sym).trim();
+      const closePrice = typeof s.close === 'number' && Number.isFinite(s.close) ? Number(s.close.toFixed(2)) : null;
+      // When browsing without search, hide obscure unnamed micro-funds (e.g. FNAM11 / FINOR)
+      if (!params.search && rawName.toUpperCase() === sym && (closePrice === null || closePrice < 2)) {
+        continue;
+      }
+      const cls = classifyMarketTicker(sym, {
+        brapiType: s.type,
+        brapiSubType: s.subType,
+        exchange: 'B3',
+      });
+      items.push({
+        symbol: sym,
+        displayTicker: sym,
+        name: rawName,
+        exchange: 'B3',
+        quoteType: s.subType === 'etf' ? 'ETF' : s.type === 'fund' ? 'FII' : s.type === 'bdr' ? 'BDR' : 'EQUITY',
+        assetClass: cls.assetClass,
+        currency: 'BRL',
+        sector: s.sector ? String(s.sector) : cls.assetClass,
+        price: closePrice,
+        changePct: typeof s.change === 'number' && Number.isFinite(s.change) ? Number(s.change.toFixed(2)) : null,
+        volume: typeof s.volume === 'number' && Number.isFinite(s.volume) ? s.volume : null,
+        marketCap: typeof s.market_cap === 'number' && Number.isFinite(s.market_cap) ? s.market_cap : null,
+      });
+    }
+
+    const result = {
+      items,
+      totalCount: Number(json.totalCount || items.length),
+      sectors: Array.isArray(json.availableSectors) ? json.availableSectors.map(String) : [],
+    };
+    if (catalogCache.size > 120) {
+      const firstKey = catalogCache.keys().next().value;
+      if (firstKey) catalogCache.delete(firstKey);
+    }
+    catalogCache.set(cacheKey, { ...result, expiresAt: Date.now() + CATALOG_CACHE_TTL_MS });
+    return result;
+  } catch {
+    return { items: [], totalCount: 0, sectors: [] };
+  }
+}
+
 async function searchYahooSymbols(query: string): Promise<SearchResultItem[]> {
   const key = query.toLowerCase();
   const cached = searchCache.get(key);
@@ -381,7 +623,7 @@ async function searchYahooSymbols(query: string): Promise<SearchResultItem[]> {
     try {
       const url = `${host}/v1/finance/search?q=${encodeURIComponent(
         query,
-      )}&quotesCount=10&newsCount=0&listsCount=0`;
+      )}&quotesCount=12&newsCount=0&listsCount=0`;
       const res = await fetchWithTimeout(url, 3800);
       if (!res.ok) continue;
       const json = (await res.json()) as {
@@ -392,6 +634,7 @@ async function searchYahooSymbols(query: string): Promise<SearchResultItem[]> {
           exchDisp?: string;
           exchange?: string;
           quoteType?: string;
+          sector?: string;
         }>;
       };
       const allowedTypes = new Set(['EQUITY', 'ETF', 'INDEX', 'CURRENCY', 'CRYPTOCURRENCY', 'MUTUALFUND']);
@@ -403,14 +646,24 @@ async function searchYahooSymbols(query: string): Promise<SearchResultItem[]> {
         if (!isSafeSymbol(sym) || seenSymbols.has(sym)) continue;
         if (q.quoteType && !allowedTypes.has(q.quoteType)) continue;
         seenSymbols.add(sym);
+        const displayTicker = sym.endsWith('.SA')
+          ? sym.slice(0, -3)
+          : q.quoteType === 'CRYPTOCURRENCY' && sym.endsWith('-USD')
+            ? sym.slice(0, -4)
+            : sym;
+        const exchange = q.exchDisp || q.exchange || (sym.endsWith('.SA') ? 'B3' : 'Global');
+        const cls = classifyMarketTicker(sym, { quoteType: q.quoteType, exchange });
         items.push({
           symbol: sym,
-          displayTicker: sym.endsWith('.SA') ? sym.slice(0, -3) : sym,
-          name: q.longname || q.shortname || sym,
-          exchange: q.exchDisp || q.exchange || (sym.endsWith('.SA') ? 'B3' : 'Global'),
+          displayTicker,
+          name: q.longname || q.shortname || displayTicker,
+          exchange,
           quoteType: q.quoteType || 'EQUITY',
+          assetClass: cls.assetClass,
+          currency: cls.currency,
+          sector: q.sector || cls.assetClass,
         });
-        if (items.length >= 8) break;
+        if (items.length >= 10) break;
       }
       searchCache.set(key, { items, expiresAt: Date.now() + SEARCH_CACHE_TTL_MS });
       return items;
@@ -419,6 +672,422 @@ async function searchYahooSymbols(query: string): Promise<SearchResultItem[]> {
     }
   }
   return [];
+}
+
+async function fetchUnifiedSearch(query: string, marketFilter = ''): Promise<SearchResultItem[]> {
+  const qUpper = query.trim().toUpperCase();
+  const wantB3 = !marketFilter || ['todos', 'b3', 'acoes', 'fiis', 'etfs', 'bdrs'].includes(marketFilter);
+  const wantGlobal = !marketFilter || ['todos', 'eua', 'etfs', 'cripto'].includes(marketFilter);
+
+  const brapiType: '' | 'stock' | 'fund' | 'bdr' =
+    marketFilter === 'acoes' ? 'stock' : marketFilter === 'fiis' ? 'fund' : marketFilter === 'bdrs' ? 'bdr' : '';
+
+  const [brapiRes, yahooRes] = await Promise.all([
+    wantB3 ? fetchBrapiCatalog({ search: query, type: brapiType, limit: 12 }) : Promise.resolve({ items: [], totalCount: 0, sectors: [] }),
+    wantGlobal ? searchYahooSymbols(query) : Promise.resolve([]),
+  ]);
+
+  const merged = new Map<string, SearchResultItem>();
+
+  // Priority 1: Exact B3 catalog matches (real price, sector, B3 classification)
+  for (const item of brapiRes.items) {
+    merged.set(item.displayTicker, item);
+  }
+  // Priority 2: Yahoo Global matches (US stocks, ETFs, Crypto, and B3 tickers not in top Brapi page)
+  for (const item of yahooRes) {
+    if (!merged.has(item.displayTicker)) {
+      merged.set(item.displayTicker, item);
+    }
+  }
+  // Priority 3: Curated US/Crypto presets if matching query
+  for (const preset of GLOBAL_DISCOVERY_PRESETS) {
+    if (
+      !merged.has(preset.displayTicker) &&
+      (preset.displayTicker.includes(qUpper) || preset.name.toUpperCase().includes(qUpper))
+    ) {
+      merged.set(preset.displayTicker, preset);
+    }
+  }
+
+  let list = Array.from(merged.values());
+  if (marketFilter === 'fiis') list = list.filter((i) => i.assetClass === 'FIIs');
+  else if (marketFilter === 'etfs') list = list.filter((i) => i.assetClass === 'ETFs');
+  else if (marketFilter === 'bdrs') list = list.filter((i) => i.assetClass === 'BDRs');
+  else if (marketFilter === 'acoes') list = list.filter((i) => i.assetClass === 'Ações BR');
+  else if (marketFilter === 'eua') list = list.filter((i) => i.assetClass === 'Stocks EUA' || (i.assetClass === 'ETFs' && i.currency === 'USD'));
+  else if (marketFilter === 'cripto') list = list.filter((i) => i.assetClass === 'Cripto');
+
+  // Rank exact ticker match first, then prefix match, then B3/volume
+  list.sort((a, b) => {
+    const aExact = a.displayTicker === qUpper ? 1 : 0;
+    const bExact = b.displayTicker === qUpper ? 1 : 0;
+    if (aExact !== bExact) return bExact - aExact;
+    const aPref = a.displayTicker.startsWith(qUpper) ? 1 : 0;
+    const bPref = b.displayTicker.startsWith(qUpper) ? 1 : 0;
+    if (aPref !== bPref) return bPref - aPref;
+    return (b.volume || 0) - (a.volume || 0);
+  });
+
+  return list.slice(0, 16);
+}
+
+function unixToIsoDate(sec: number): string {
+  return new Date(sec * 1000).toISOString().slice(0, 10);
+}
+
+async function fetchYahooEventsAndMeta(
+  ticker: string,
+  range = '5y',
+): Promise<{
+  events: ServerCorporateEvent[];
+  meta: Record<string, unknown> | null;
+  sparkline: number[];
+}> {
+  const candidates = toYahooCandidates(ticker);
+  const cleanTicker = ticker.trim().toUpperCase().replace(/\.SA$/i, '');
+
+  for (const yahooSymbol of candidates) {
+    for (const host of YAHOO_HOSTS) {
+      try {
+        const url = `${host}/v8/finance/chart/${encodeURIComponent(
+          yahooSymbol,
+        )}?range=${encodeURIComponent(range)}&interval=1mo&events=div,split&includePrePost=false`;
+        const res = await fetchWithTimeout(url, 4800);
+        if (!res.ok) continue;
+        const json = (await res.json()) as {
+          chart?: {
+            result?: Array<{
+              meta?: Record<string, unknown>;
+              indicators?: { quote?: Array<{ close?: Array<number | null> }> };
+              events?: {
+                dividends?: Record<string, { amount?: number; date?: number }>;
+                splits?: Record<string, { date?: number; numerator?: number; denominator?: number; splitRatio?: string }>;
+              };
+            }>;
+          };
+        };
+
+        const result = json.chart?.result?.[0];
+        if (!result) continue;
+
+        const currency: 'BRL' | 'USD' = result.meta?.currency === 'USD' ? 'USD' : 'BRL';
+        const events: ServerCorporateEvent[] = [];
+
+        const rawDivs = result.events?.dividends || {};
+        for (const d of Object.values(rawDivs)) {
+          if (typeof d.amount !== 'number' || !Number.isFinite(d.amount) || d.amount <= 0) continue;
+          if (typeof d.date !== 'number' || !Number.isFinite(d.date)) continue;
+          const exDate = unixToIsoDate(d.date);
+          events.push({
+            id: `${cleanTicker}_dividend_${exDate}_${d.amount.toFixed(4)}`,
+            ticker: cleanTicker,
+            kind: 'dividend',
+            exDate,
+            paymentDate: null,
+            amountPerShare: Number(d.amount.toFixed(6)),
+            numerator: null,
+            denominator: null,
+            splitRatio: null,
+            currency,
+            source: 'yahoo',
+            label: `Provento ${cleanTicker}`,
+          });
+        }
+
+        const rawSplits = result.events?.splits || {};
+        for (const sp of Object.values(rawSplits)) {
+          if (typeof sp.date !== 'number' || !Number.isFinite(sp.date)) continue;
+          const num = Number(sp.numerator || 0);
+          const den = Number(sp.denominator || 0);
+          if (!Number.isFinite(num) || !Number.isFinite(den) || num <= 0 || den <= 0 || num === den) continue;
+          const exDate = unixToIsoDate(sp.date);
+          const ratio = sp.splitRatio || `${num}:${den}`;
+          const isSmallBonus = num > den && num / den < 1.5;
+          const kind: ServerCorporateEvent['kind'] = isSmallBonus ? 'bonus' : 'split';
+          const label =
+            kind === 'bonus'
+              ? `Bonificação ${Math.round(((num / den) - 1) * 100)}% (${ratio})`
+              : num > den
+                ? `Desdobramento ${ratio}`
+                : `Agrupamento ${ratio}`;
+          events.push({
+            id: `${cleanTicker}_${kind}_${exDate}_${ratio.replace(/[^0-9]/g, '_')}`,
+            ticker: cleanTicker,
+            kind,
+            exDate,
+            paymentDate: exDate,
+            amountPerShare: null,
+            numerator: num,
+            denominator: den,
+            splitRatio: ratio,
+            currency,
+            source: 'yahoo',
+            label,
+          });
+        }
+
+        const closes = (result.indicators?.quote?.[0]?.close || []).filter(
+          (v): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0,
+        );
+        const sparkline = closes.slice(-12).map((v) => Number(v.toFixed(2)));
+        events.sort((a, b) => a.exDate.localeCompare(b.exDate));
+        return { events, meta: result.meta || null, sparkline };
+      } catch {
+        // try next host
+      }
+    }
+  }
+  return { events: [], meta: null, sparkline: [] };
+}
+
+async function fetchBrapiDetailedQuote(ticker: string): Promise<Record<string, unknown> | null> {
+  const clean = ticker.trim().toUpperCase().replace(/\.SA$/i, '');
+  const token = getBrapiToken();
+  if (!token && !FREE_BRAPI_TICKERS.has(clean)) return null;
+  if (!isBrazilianExchangeTicker(clean)) return null;
+
+  const attempts: Array<{ fundamental: boolean; dividends: boolean; modules?: string }> = token
+    ? [
+        {
+          fundamental: true,
+          dividends: true,
+          modules: 'summaryProfile,defaultKeyStatistics,financialData',
+        },
+        { fundamental: true, dividends: true },
+        { fundamental: false, dividends: false },
+      ]
+    : [{ fundamental: true, dividends: true }];
+
+  for (const cfg of attempts) {
+    const url = new URL(`https://brapi.dev/api/quote/${encodeURIComponent(clean)}`);
+    if (cfg.fundamental) url.searchParams.set('fundamental', 'true');
+    if (cfg.dividends) url.searchParams.set('dividends', 'true');
+    if (cfg.modules) url.searchParams.set('modules', cfg.modules);
+    if (token) url.searchParams.set('token', token);
+
+    try {
+      const res = await fetchWithTimeout(url.toString(), 4500);
+      if (!res.ok) continue;
+      const json = (await res.json()) as { results?: Array<Record<string, unknown>> };
+      if (json.results?.[0]) return json.results[0];
+    } catch {
+      // try next fallback tier
+    }
+  }
+  return null;
+}
+
+async function fetchCorporateEventsForTicker(
+  ticker: string,
+  range = '5y',
+): Promise<ServerCorporateEvent[]> {
+  const clean = ticker.trim().toUpperCase().replace(/\.SA$/i, '');
+  if (!isSafeSymbol(clean) || NON_EXCHANGE_PREFIXES.some((p) => clean.startsWith(p))) {
+    return [];
+  }
+  const cacheKey = `${clean}|${range}`;
+  const cached = eventsCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.events;
+  }
+
+  const [yahooData, brapiDetail] = await Promise.all([
+    fetchYahooEventsAndMeta(clean, range),
+    fetchBrapiDetailedQuote(clean),
+  ]);
+
+  const merged = new Map<string, ServerCorporateEvent>();
+  for (const ev of yahooData.events) {
+    merged.set(`${ev.kind === 'jcp' ? 'dividend' : ev.kind}_${ev.exDate}`, ev);
+  }
+
+  // Enrich with Brapi cashDividends (adds exact JCP vs Dividendo label & paymentDate when available)
+  const divData = brapiDetail?.dividendsData as
+    | {
+        cashDividends?: Array<{
+          paymentDate?: string | null;
+          lastDatePrior?: string | null;
+          rate?: number | null;
+          label?: string | null;
+        }>;
+      }
+    | undefined;
+
+  if (Array.isArray(divData?.cashDividends)) {
+    for (const cd of divData.cashDividends) {
+      const rate = typeof cd.rate === 'number' && Number.isFinite(cd.rate) ? cd.rate : null;
+      const exRaw = cd.lastDatePrior || cd.paymentDate;
+      if (!rate || rate <= 0 || !exRaw) continue;
+      const exDate = String(exRaw).slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(exDate)) continue;
+      const payDate = cd.paymentDate ? String(cd.paymentDate).slice(0, 10) : null;
+      const labelUpper = String(cd.label || '').toUpperCase();
+      const kind: ServerCorporateEvent['kind'] = labelUpper.includes('JCP') || labelUpper.includes('JRS') ? 'jcp' : 'dividend';
+      const dedupKey = `dividend_${exDate}`;
+      merged.set(dedupKey, {
+        id: `${clean}_${kind}_${exDate}_${rate.toFixed(4)}`,
+        ticker: clean,
+        kind,
+        exDate,
+        paymentDate: payDate && /^\d{4}-\d{2}-\d{2}$/.test(payDate) ? payDate : null,
+        amountPerShare: Number(rate.toFixed(6)),
+        numerator: null,
+        denominator: null,
+        splitRatio: null,
+        currency: 'BRL',
+        source: 'brapi',
+        label: cd.label ? String(cd.label) : kind === 'jcp' ? 'JCP' : 'Dividendo',
+      });
+    }
+  }
+
+  const events = Array.from(merged.values()).sort((a, b) => a.exDate.localeCompare(b.exDate));
+  if (eventsCache.size > 300) {
+    const firstKey = eventsCache.keys().next().value;
+    if (firstKey) eventsCache.delete(firstKey);
+  }
+  eventsCache.set(cacheKey, { events, expiresAt: Date.now() + EVENTS_CACHE_TTL_MS });
+  return events;
+}
+
+async function fetchDynamicAssetProfile(ticker: string): Promise<DynamicAssetProfilePayload | null> {
+  const clean = ticker.trim().toUpperCase().replace(/\.SA$/i, '');
+  if (!isSafeSymbol(clean) || NON_EXCHANGE_PREFIXES.some((p) => clean.startsWith(p))) {
+    return null;
+  }
+
+  const cached = profileCache.get(clean);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.profile;
+  }
+
+  const [yahooData, brapiDetail, brapiListMatch] = await Promise.all([
+    fetchYahooEventsAndMeta(clean, '5y'),
+    fetchBrapiDetailedQuote(clean),
+    isBrazilianExchangeTicker(clean)
+      ? fetchBrapiCatalog({ search: clean, limit: 5 })
+      : Promise.resolve({ items: [], totalCount: 0, sectors: [] }),
+  ]);
+
+  const listHit = brapiListMatch.items.find((i) => i.displayTicker === clean) || null;
+  const meta = yahooData.meta;
+  const price =
+    (typeof brapiDetail?.regularMarketPrice === 'number' && brapiDetail.regularMarketPrice > 0
+      ? brapiDetail.regularMarketPrice
+      : null) ??
+    (typeof meta?.regularMarketPrice === 'number' && meta.regularMarketPrice > 0
+      ? meta.regularMarketPrice
+      : null) ??
+    listHit?.price ??
+    (yahooData.sparkline.length > 0 ? yahooData.sparkline[yahooData.sparkline.length - 1] : null);
+
+  if (!price || price <= 0) return null;
+
+  const prevClose =
+    (typeof meta?.previousClose === 'number' && meta.previousClose > 0 ? meta.previousClose : null) ??
+    (typeof meta?.chartPreviousClose === 'number' && meta.chartPreviousClose > 0 ? meta.chartPreviousClose : null);
+  const changePct =
+    typeof brapiDetail?.regularMarketChangePercent === 'number'
+      ? Number(brapiDetail.regularMarketChangePercent.toFixed(2))
+      : listHit?.changePct ??
+        (prevClose ? Number((((price - prevClose) / prevClose) * 100).toFixed(2)) : null);
+
+  const cls = classifyMarketTicker(clean, {
+    quoteType: typeof meta?.instrumentType === 'string' ? meta.instrumentType : listHit?.quoteType,
+    exchange: typeof meta?.exchangeName === 'string' ? meta.exchangeName : listHit?.exchange,
+  });
+
+  // Compute trailing 12m real dividend yield & 5-year annual DPS array from real corporate events
+  const events = await fetchCorporateEventsForTicker(clean, '5y');
+  const nowMs = Date.now();
+  const oneYearAgoMs = nowMs - 365 * 24 * 60 * 60 * 1000;
+  let div12mSum = 0;
+  const byYear = new Map<number, number>();
+  for (const ev of events) {
+    if ((ev.kind === 'dividend' || ev.kind === 'jcp') && ev.amountPerShare && ev.amountPerShare > 0) {
+      const ts = Date.parse(`${ev.exDate}T12:00:00Z`);
+      if (Number.isFinite(ts) && ts >= oneYearAgoMs && ts <= nowMs) {
+        div12mSum += ev.amountPerShare;
+      }
+      const yr = Number(ev.exDate.slice(0, 4));
+      if (yr >= 2020) {
+        byYear.set(yr, (byYear.get(yr) || 0) + ev.amountPerShare);
+      }
+    }
+  }
+  const currentYear = new Date().getFullYear();
+  const annualDps5y = [currentYear - 4, currentYear - 3, currentYear - 2, currentYear - 1, currentYear].map((y) =>
+    Number((byYear.get(y) || 0).toFixed(4)),
+  );
+  const dy12m = div12mSum > 0 ? Number(((div12mSum / price) * 100).toFixed(2)) : null;
+
+  const keyStats = (brapiDetail?.defaultKeyStatistics as Record<string, unknown> | undefined) || undefined;
+  const finData = (brapiDetail?.financialData as Record<string, unknown> | undefined) || undefined;
+  const summaryProfile = (brapiDetail?.summaryProfile as Record<string, unknown> | undefined) || undefined;
+
+  const pl = typeof brapiDetail?.priceEarnings === 'number' && Number.isFinite(brapiDetail.priceEarnings)
+    ? Number(brapiDetail.priceEarnings.toFixed(2))
+    : null;
+  const lpa = typeof brapiDetail?.earningsPerShare === 'number' && Number.isFinite(brapiDetail.earningsPerShare)
+    ? Number(brapiDetail.earningsPerShare.toFixed(2))
+    : null;
+  const pvp = typeof keyStats?.priceToBook === 'number' && Number.isFinite(keyStats.priceToBook) && keyStats.priceToBook > 0
+    ? Number(keyStats.priceToBook.toFixed(2))
+    : null;
+  const vpa = typeof keyStats?.bookValue === 'number' && Number.isFinite(keyStats.bookValue) && keyStats.bookValue > 0
+    ? Number(keyStats.bookValue.toFixed(2))
+    : null;
+  const roePct = typeof finData?.returnOnEquity === 'number' && Number.isFinite(finData.returnOnEquity)
+    ? Number((finData.returnOnEquity * 100).toFixed(2))
+    : null;
+  const mcapRaw =
+    (typeof brapiDetail?.marketCap === 'number' && brapiDetail.marketCap > 0 ? brapiDetail.marketCap : null) ??
+    listHit?.marketCap ??
+    null;
+  const valorMercadoBi = mcapRaw ? Number((mcapRaw / 1e9).toFixed(2)) : null;
+  const volRaw =
+    (typeof brapiDetail?.regularMarketVolume === 'number' ? brapiDetail.regularMarketVolume : null) ??
+    (typeof meta?.regularMarketVolume === 'number' ? meta.regularMarketVolume : null) ??
+    listHit?.volume ??
+    null;
+  const liquidezMediaM = volRaw && price ? Number(((volRaw * price) / 1e6).toFixed(2)) : null;
+
+  const profile: DynamicAssetProfilePayload = {
+    ticker: clean,
+    name: String(brapiDetail?.longName || brapiDetail?.shortName || meta?.longName || meta?.shortName || listHit?.name || clean),
+    assetClass: listHit?.assetClass || cls.assetClass,
+    sector: String(summaryProfile?.sector || listHit?.sector || cls.assetClass),
+    exchange: String(meta?.fullExchangeName || meta?.exchangeName || listHit?.exchange || (cls.currency === 'BRL' ? 'B3' : 'Global')),
+    currency: cls.currency,
+    price: Number(price.toFixed(2)),
+    changePct,
+    sparkline: yahooData.sparkline.length >= 2 ? yahooData.sparkline : [price * 0.96, price * 0.99, price],
+    fiftyTwoWeekHigh: typeof meta?.fiftyTwoWeekHigh === 'number' ? Number(meta.fiftyTwoWeekHigh.toFixed(2)) : null,
+    fiftyTwoWeekLow: typeof meta?.fiftyTwoWeekLow === 'number' ? Number(meta.fiftyTwoWeekLow.toFixed(2)) : null,
+    dy12m,
+    annualDps5y,
+    fundamentals: {
+      pl,
+      pvp,
+      lpa,
+      vpa,
+      valorMercadoBi,
+      liquidezMediaM,
+      roePct,
+      dividendYieldPct: dy12m,
+    },
+    events,
+    source: brapiDetail ? 'hybrid' : 'yahoo',
+    brapiEnhanced: Boolean(brapiDetail),
+    fetchedAt: new Date().toISOString(),
+  };
+
+  if (profileCache.size > 200) {
+    const firstKey = profileCache.keys().next().value;
+    if (firstKey) profileCache.delete(firstKey);
+  }
+  profileCache.set(clean, { profile, expiresAt: Date.now() + PROFILE_CACHE_TTL_MS });
+  return profile;
 }
 
 const AI_PRIMARY_MODEL = 'gemini-4-hydrogen';
@@ -673,43 +1342,25 @@ async function runResilientGeminiJson<T>({
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '1mb' }));
+  app.use(express.urlencoded({ extended: false, limit: '64kb' }));
 
-  // Configurable CORS middleware for Flutter Web / Mobile clients consuming this Cloud Run API
-  const configuredOrigins = (process.env.CORS_ALLOWED_ORIGINS || '')
-    .split(',')
-    .map((o) => o.trim())
-    .filter(Boolean);
+  // Strict CORS (no wildcard with Authorization) + OAuth 2.0 PKCE & Firebase JWT Gatekeeper
+  app.use('/api', createCorsMiddleware());
+  app.use('/api', createInvestorAuthMiddleware());
 
-  app.use('/api', (req, res, next) => {
-    const origin = req.headers.origin;
-    const isLocalOrigin =
-      typeof origin === 'string' &&
-      /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
-    const isWildcard = configuredOrigins.includes('*');
-    const isExplicitlyAllowed = typeof origin === 'string' && configuredOrigins.includes(origin);
+  // OAuth 2.0 PKCE endpoints, OpenAPI 3.1 (/openapi.json) and Scalar Sandbox (/scalar)
+  registerAuthAndScalarRoutes(app);
 
-    if (origin && (isLocalOrigin || isWildcard || isExplicitlyAllowed)) {
-      res.setHeader('Access-Control-Allow-Origin', isWildcard ? '*' : origin);
-      res.setHeader('Vary', 'Origin');
-      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
-      res.setHeader('Access-Control-Max-Age', '86400');
-    }
-
-    if (req.method === 'OPTIONS') {
-      res.status(204).end();
-      return;
-    }
-    next();
-  });
-
-  // Cloud Run / Flutter client health check
+  // Cloud Run / Flutter client health check (public, non-sensitive metadata only)
   app.get('/api/health', (_req, res) => {
     res.json({
       status: 'ok',
       service: 'comprei-no-topo-api',
-      version: '2.3.0',
+      version: '2.5.0',
+      authMode: 'oauth2-pkce+firebase-oidc-allowlist',
+      scalarUrl: '/scalar',
       aiConfigured: isGeminiConfigured(),
+      brapiTokenConfigured: Boolean(getBrapiToken()),
       timestamp: new Date().toISOString(),
     });
   });
@@ -776,17 +1427,169 @@ async function startServer() {
     res.json(data);
   });
 
-  // Live Market Symbol Search Proxy (GET /api/market/search?q=PETR)
+  // Unified Universal Search Proxy (B3 Brapi + Yahoo Global US/ETFs/Crypto)
+  // GET /api/market/search?q=PETR&market=todos|acoes|fiis|etfs|bdrs|eua|cripto
   app.get('/api/market/search', async (req, res) => {
     const raw = typeof req.query.q === 'string' ? req.query.q : '';
+    const market =
+      typeof req.query.market === 'string' ? req.query.market.trim().toLowerCase().slice(0, 20) : '';
     const cleaned = raw.replace(/[^\p{L}\p{N}\s.^=-]/gu, '').trim().slice(0, 40);
     if (cleaned.length < 1) {
       res.json({ items: [] });
       return;
     }
 
-    const items = await searchYahooSymbols(cleaned);
-    res.json({ items });
+    const items = await fetchUnifiedSearch(cleaned, market);
+    res.json({ items, brapiTokenConfigured: Boolean(getBrapiToken()) });
+  });
+
+  // Universal Market Catalog Proxy (B3 complete via Brapi + US/Crypto discovery)
+  // GET /api/market/catalog?market=todos|acoes|fiis|etfs|bdrs|eua|cripto&search=...&sector=...&limit=40&page=1
+  app.get('/api/market/catalog', async (req, res) => {
+    const market =
+      typeof req.query.market === 'string' ? req.query.market.trim().toLowerCase().slice(0, 20) : 'todos';
+    const rawSearch = typeof req.query.search === 'string' ? req.query.search : '';
+    const search = rawSearch.replace(/[^\p{L}\p{N}\s.^=-]/gu, '').trim().slice(0, 40);
+    const sector =
+      typeof req.query.sector === 'string' ? req.query.sector.replace(/[^\p{L}\p{N}\s&/-]/gu, '').trim().slice(0, 60) : '';
+    const limitNum = Math.min(Math.max(Number(req.query.limit) || 40, 1), 60);
+    const pageNum = Math.min(Math.max(Number(req.query.page) || 1, 1), 25);
+
+    if (market === 'eua' || market === 'cripto') {
+      let items = GLOBAL_DISCOVERY_PRESETS.filter((p) =>
+        market === 'cripto' ? p.assetClass === 'Cripto' : p.assetClass === 'Stocks EUA' || (p.assetClass === 'ETFs' && p.currency === 'USD'),
+      );
+      if (search) {
+        const sLower = search.toLowerCase();
+        items = items.filter(
+          (i) => i.displayTicker.toLowerCase().includes(sLower) || i.name.toLowerCase().includes(sLower),
+        );
+        if (items.length < 4) {
+          const yahooExtras = await fetchUnifiedSearch(search, market);
+          const seen = new Set(items.map((i) => i.displayTicker));
+          for (const y of yahooExtras) {
+            if (!seen.has(y.displayTicker)) items.push(y);
+          }
+        }
+      }
+      res.json({
+        items: items.slice(0, limitNum),
+        totalCount: items.length,
+        sectors: Array.from(new Set(items.map((i) => i.sector || 'Global'))),
+        brapiTokenConfigured: Boolean(getBrapiToken()),
+        fetchedAt: new Date().toISOString(),
+      });
+      return;
+    }
+
+    const brapiType: '' | 'stock' | 'fund' | 'bdr' =
+      market === 'acoes'
+        ? 'stock'
+        : market === 'fiis' || market === 'etfs'
+          ? 'fund'
+          : market === 'bdrs'
+            ? 'bdr'
+            : !search && !sector && pageNum === 1
+              ? 'stock'
+              : '';
+
+    const brapiRes = await fetchBrapiCatalog({
+      search: search || undefined,
+      type: brapiType,
+      sector: sector || undefined,
+      limit: limitNum,
+      page: pageNum,
+    });
+
+    let items = brapiRes.items;
+    if (market === 'fiis') {
+      items = items.filter((i) => i.assetClass === 'FIIs');
+    } else if (market === 'etfs') {
+      items = [
+        ...items.filter((i) => i.assetClass === 'ETFs'),
+        ...GLOBAL_DISCOVERY_PRESETS.filter((p) => p.assetClass === 'ETFs'),
+      ];
+    } else if (market === 'todos' && pageNum === 1 && !search && !sector) {
+      // Blend top B3 blue-chip equities with leading global US/Crypto discovery items
+      const seen = new Set(items.map((i) => i.displayTicker));
+      for (const preset of GLOBAL_DISCOVERY_PRESETS.slice(0, 10)) {
+        if (!seen.has(preset.displayTicker)) items.push(preset);
+      }
+    }
+
+    const totalCount = brapiRes.totalCount || items.length;
+    res.json({
+      items,
+      totalCount,
+      hasMore: pageNum * limitNum < totalCount,
+      sectors: brapiRes.sectors,
+      brapiTokenConfigured: Boolean(getBrapiToken()),
+      fetchedAt: new Date().toISOString(),
+    });
+  });
+
+  // Dynamic On-Demand Asset Profile Proxy (GET /api/market/profile/:ticker)
+  app.get('/api/market/profile/:ticker', async (req, res) => {
+    const ticker = String(req.params.ticker || '').trim().toUpperCase();
+    if (!isSafeSymbol(ticker)) {
+      res.status(400).json({ error: 'Ticker inválido para consulta de perfil.' });
+      return;
+    }
+
+    const profile = await fetchDynamicAssetProfile(ticker);
+    if (!profile) {
+      res.status(404).json({ error: `Não foi possível localizar dados de mercado para ${ticker}.` });
+      return;
+    }
+
+    res.json(profile);
+  });
+
+  // Batch Real Corporate Events Proxy: Dividends + Splits/Bonuses
+  // GET /api/market/events?tickers=ITUB4,HGLG11,AAPL&range=5y
+  app.get('/api/market/events', async (req, res) => {
+    const raw = typeof req.query.tickers === 'string' ? req.query.tickers : '';
+    const range =
+      typeof req.query.range === 'string' && ALLOWED_EVENT_RANGES.has(req.query.range.trim().toLowerCase())
+        ? req.query.range.trim().toLowerCase()
+        : '5y';
+
+    const tickers = Array.from(
+      new Set(
+        raw
+          .split(',')
+          .map((t) => t.trim().toUpperCase().replace(/\.SA$/i, ''))
+          .filter((t) => isSafeSymbol(t) && !NON_EXCHANGE_PREFIXES.some((p) => t.startsWith(p))),
+      ),
+    ).slice(0, 35);
+
+    if (tickers.length === 0) {
+      res.status(400).json({ error: 'Informe ao menos um ticker de bolsa válido.' });
+      return;
+    }
+
+    const settled = await Promise.all(
+      tickers.map(async (t) => ({
+        ticker: t,
+        events: await fetchCorporateEventsForTicker(t, range),
+      })),
+    );
+
+    const eventsByTicker: Record<string, ServerCorporateEvent[]> = {};
+    let totalEvents = 0;
+    for (const item of settled) {
+      eventsByTicker[item.ticker] = item.events;
+      totalEvents += item.events.length;
+    }
+
+    res.json({
+      eventsByTicker,
+      tickersCount: tickers.length,
+      totalEvents,
+      range,
+      brapiTokenConfigured: Boolean(getBrapiToken()),
+      fetchedAt: new Date().toISOString(),
+    });
   });
 
   // AI Service Operational Status (no secrets exposed)
@@ -1167,6 +1970,10 @@ async function startServer() {
     'image/webp',
   ]);
 
+  const KNOWN_SHORT_TICKERS = new Set([
+    'O', 'KO', 'PG', 'V', 'MA', 'GE', 'GM', 'HD', 'BA', 'GS', 'F', 'T', 'MU', 'NU', 'XP',
+  ]);
+
   const CURATED_LOGO_DOMAINS: Record<string, string> = {
     ITUB: 'itau.com.br',
     ITSA: 'itausa.com.br',
@@ -1191,6 +1998,7 @@ async function startServer() {
     VILG: 'vincipartners.com',
     TAEE: 'taesa.com.br',
     EGIE: 'engie.com.br',
+    SAPR: 'sanepar.com.br',
     ELET: 'eletrobras.com',
     SBSP: 'sabesp.com.br',
     ABEV: 'ambev.com.br',
@@ -1204,6 +2012,8 @@ async function startServer() {
     CMIG: 'cemig.com.br',
     B3SA: 'b3.com.br',
     ROXO: 'nubank.com.br',
+    NU: 'nubank.com.br',
+    XP: 'xp.com.br',
     INBR: 'inter.co',
     IVVB: 'blackrock.com',
     BOVA: 'blackrock.com',
@@ -1228,16 +2038,29 @@ async function startServer() {
     JNJ: 'jnj.com',
     PG: 'pg.com',
     O: 'realtyincome.com',
+    V: 'visa.com',
+    MA: 'mastercard.com',
   };
 
   function sanitizeSvgBuffer(raw: Buffer): Buffer | null {
     const text = raw.toString('utf8');
     if (!/<svg[\s>]/i.test(text)) return null;
-    const cleaned = text
+    let cleaned = text
       .replace(/<script[\s\S]*?<\/script>/gi, '')
       .replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, '')
       .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
       .replace(/(?:href|xlink:href)\s*=\s*["']\s*(?:javascript:|data:text\/html)[^"']*["']/gi, '');
+
+    // Ensure crisp proportional scaling at any avatar size when upstream omits viewBox
+    cleaned = cleaned.replace(/<svg\b([^>]*)>/i, (full, attrs: string) => {
+      if (/viewBox\s*=/i.test(attrs)) return full;
+      const wMatch = attrs.match(/\bwidth\s*=\s*["'](\d+(?:\.\d+)?)["']/i);
+      const hMatch = attrs.match(/\bheight\s*=\s*["'](\d+(?:\.\d+)?)["']/i);
+      if (wMatch && hMatch) {
+        return `<svg${attrs} viewBox="0 0 ${wMatch[1]} ${hMatch[1]}">`;
+      }
+      return full;
+    });
     return Buffer.from(cleaned, 'utf8');
   }
 
@@ -1254,10 +2077,10 @@ async function startServer() {
       urls.push(`https://icons.brapi.dev/icons/${encodeURIComponent(ticker)}.svg`);
       urls.push(`https://icons.brapi.dev/icons/${encodeURIComponent(root4)}.svg`);
     } else if (/^[A-Z]{1,6}$/.test(ticker)) {
-      urls.push(`https://images.financialmodelingprep.com/symbol/${encodeURIComponent(ticker)}.png`);
-      if (/^[A-Z]{4}$/.test(ticker)) {
+      if (ticker.length >= 3 && ticker.length <= 5) {
         urls.push(`https://icons.brapi.dev/icons/${encodeURIComponent(ticker)}.svg`);
       }
+      urls.push(`https://images.financialmodelingprep.com/symbol/${encodeURIComponent(ticker)}.png`);
     }
 
     const domain = CURATED_LOGO_DOMAINS[ticker] || CURATED_LOGO_DOMAINS[root4];
@@ -1274,7 +2097,10 @@ async function startServer() {
       return;
     }
 
-    if (NON_EXCHANGE_PREFIXES.some((p) => rawTicker.startsWith(p))) {
+    if (
+      NON_EXCHANGE_PREFIXES.some((p) => rawTicker.startsWith(p)) ||
+      (rawTicker.length <= 2 && !KNOWN_SHORT_TICKERS.has(rawTicker))
+    ) {
       res.status(404).end();
       return;
     }

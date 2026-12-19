@@ -203,6 +203,7 @@ export function AlertsView({
                 <div className="flex items-center gap-3 min-w-0">
                   {sec && (
                     <CntAssetLogo
+                      ticker={sec.ticker}
                       code={sec.brandCode}
                       bg={sec.brandBg}
                       fg={sec.brandFg}
@@ -274,6 +275,7 @@ export function AlertsView({
                 <div className="flex items-center gap-3 min-w-0">
                   {sec && (
                     <CntAssetLogo
+                      ticker={sec.ticker}
                       code={sec.brandCode}
                       bg={sec.brandBg}
                       fg={sec.brandFg}
