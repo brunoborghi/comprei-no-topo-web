@@ -37,7 +37,7 @@ if ($IsGit) {
     $commitHash = (git rev-parse --short HEAD 2>$null)
     $commitMsg = (git log -1 --pretty=%s 2>$null)
     $Lines.Add("- **Branch atual**: ``$branch``")
-    $Lines.Add("- **Ultimo commit**: ``$commitHash`` — $commitMsg")
+    $Lines.Add("- **Ultimo commit**: ``$commitHash`` - $commitMsg")
 }
 
 $Lines.Add("")
