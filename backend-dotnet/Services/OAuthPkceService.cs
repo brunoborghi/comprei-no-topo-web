@@ -103,6 +103,12 @@ public sealed class OAuthPkceService
         }
         var currentOrigin = $"{req.Scheme}://{req.Host}";
         if (origin.Equals(currentOrigin, StringComparison.OrdinalIgnoreCase)) return true;
+        if (uri.Scheme == Uri.UriSchemeHttps &&
+            req.Host.HasValue &&
+            uri.Host.Equals(req.Host.Host, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
         return _allowedOrigins.Contains(uri.GetLeftPart(UriPartial.Authority));
     }
 

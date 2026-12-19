@@ -230,10 +230,13 @@ builder.Services.AddOpenApi("v1", options =>
 
 var app = builder.Build();
 
-app.UseForwardedHeaders(new ForwardedHeadersOptions
+var forwardedOptions = new ForwardedHeadersOptions
 {
-    ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto
-});
+    ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost
+};
+forwardedOptions.KnownIPNetworks.Clear();
+forwardedOptions.KnownProxies.Clear();
+app.UseForwardedHeaders(forwardedOptions);
 app.UseCors("StrictInvestorCors");
 app.UseRateLimiter();
 app.UseAuthentication();
@@ -349,7 +352,11 @@ app.MapGet("/api/oauth/authorize", (
         h1{margin:0 0 8px;font-size:20px}p{margin:0 0 18px;font-size:13px;color:#9BA7B4;line-height:1.5}
         .meta{background:#0D141B;border-radius:12px;padding:12px;margin-bottom:18px;font-size:12px}
         button{width:100%;min-height:44px;border:0;border-radius:10px;background:#0F8B66;color:#fff;font-size:14px;font-weight:600;cursor:pointer}
-        #status{margin-top:12px;font-size:12px;color:#9BA7B4}
+        button.secondary{background:#1D2935;margin-top:8px}
+        details{margin-top:16px;border-top:1px solid rgba(255,255,255,.08);padding-top:14px;font-size:12px;color:#9BA7B4}
+        summary{cursor:pointer;color:#C5D1DD;font-weight:500}
+        textarea{width:100%;box-sizing:border-box;margin-top:10px;min-height:76px;border-radius:10px;border:1px solid rgba(255,255,255,.14);background:#0B1117;color:#F2F5F8;padding:10px;font-size:12px;font-family:monospace}
+        #status{margin-top:12px;font-size:12px;color:#F4B740;line-height:1.45}
       </style>
     </head>
     <body>
@@ -358,6 +365,12 @@ app.MapGet("/api/oauth/authorize", (
         <p>Entre com sua conta Google autorizada para emitir um Access Token PKCE (S256).</p>
         <div class="meta"><strong>Cliente:</strong> {{safeClient}}<br/><strong>Escopos:</strong> {{safeScope}}</div>
         <button id="btn" type="button">Entrar com Google e Autorizar</button>
+        <details id="tokenFallback">
+          <summary>Domínio Cloud Run bloqueado no Firebase? Usar Firebase ID Token</summary>
+          <p style="margin:8px 0 0">Cole seu Firebase ID Token (obtido no app Web via F12 &rarr; Network &rarr; Authorization) para concluir o fluxo OAuth 2.0 PKCE:</p>
+          <textarea id="manualToken" placeholder="eyJhbGciOiJSUzI1NiIs..."></textarea>
+          <button id="btnManual" class="secondary" type="button">Autorizar com Firebase ID Token</button>
+        </details>
         <div id="status"></div>
       </main>
       <script type="module">
@@ -367,21 +380,43 @@ app.MapGet("/api/oauth/authorize", (
         const auth = getAuth(initializeApp(B.firebaseConfig));
         const provider = new GoogleAuthProvider();
         provider.setCustomParameters({ prompt: 'select_account' });
+        const st = document.getElementById('status');
+
+        async function issueWithIdToken(idToken) {
+          const clean = (idToken || '').trim().replace(/^Bearer\s+/i, '');
+          if (!clean) throw new Error('Informe um Firebase ID Token válido.');
+          st.textContent = 'Validando credenciais e emitindo código PKCE...';
+          const res = await fetch('/api/oauth/authorize/issue', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + clean },
+            body: JSON.stringify(B.oauthRequest)
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || ('Acesso negado (HTTP ' + res.status + ').'));
+          window.location.assign(data.redirectUrl);
+        }
+
         document.getElementById('btn').onclick = async () => {
-          const st = document.getElementById('status');
           try {
             st.textContent = 'Autenticando com Google...';
             const cred = await signInWithPopup(auth, provider);
             const idToken = await cred.user.getIdToken(true);
-            const res = await fetch('/api/oauth/authorize/issue', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + idToken },
-              body: JSON.stringify(B.oauthRequest)
-            });
-            const data = await res.json();
-            if (!res.ok) throw new Error(data.error || 'Acesso negado.');
-            window.location.assign(data.redirectUrl);
-          } catch (e) { st.textContent = e.message; }
+            await issueWithIdToken(idToken);
+          } catch (e) {
+            const msg = e && e.code === 'auth/unauthorized-domain'
+              ? 'Domínio Cloud Run ainda não autorizado no Firebase Console. Use a opção abaixo para colar seu Firebase ID Token ou use bearerAuth no Scalar.'
+              : (e && e.message ? e.message : 'Falha na autenticação.');
+            st.textContent = msg;
+            document.getElementById('tokenFallback').open = true;
+          }
+        };
+
+        document.getElementById('btnManual').onclick = async () => {
+          try {
+            await issueWithIdToken(document.getElementById('manualToken').value);
+          } catch (e) {
+            st.textContent = e && e.message ? e.message : 'Falha ao autorizar.';
+          }
         };
       </script>
     </body>
