@@ -71,6 +71,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'ownerId', 'displayName', 'email', 'initials', 'theme', 'density', 'startMasked',
+          'textScale', 'highContrast', 'reduceMotion',
           'classTargets', 'cerradoNotes', 'watchlistIds', 'compareTickers', 'createdAt', 'updatedAt'
         ])
         && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId
@@ -80,6 +81,9 @@ service cloud.firestore {
         && data.theme is string && data.theme in ['dark', 'light']
         && data.density is string && data.density in ['confortavel', 'compacta']
         && data.startMasked is bool
+        && (!('textScale' in data) || data.textScale in [100, 115, 130, 150, 200])
+        && (!('highContrast' in data) || data.highContrast is bool)
+        && (!('reduceMotion' in data) || data.reduceMotion is bool)
         && (!('classTargets' in data) || data.classTargets is map)
         && (!('cerradoNotes' in data) || data.cerradoNotes is map)
         && (!('watchlistIds' in data) || (
@@ -272,6 +276,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'displayName', 'email', 'initials', 'theme', 'density', 'startMasked',
+          'textScale', 'highContrast', 'reduceMotion',
           'classTargets', 'cerradoNotes', 'watchlistIds', 'compareTickers', 'updatedAt'
         ]);
       allow delete: if isValidId(userId) && isVerifiedOwner(userId);
