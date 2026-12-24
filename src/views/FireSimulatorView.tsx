@@ -1,3 +1,6 @@
+import {simulatePath, magicUnits as unitsForDy, type FireGoal, type FireIncome} from '../services/fireProjection';
+import {apiFetch} from '../services/apiClient';
+import {auth} from '../firebase';
 import React, { useMemo, useState } from 'react';
 import {
   Area,
@@ -12,7 +15,6 @@ import {
 } from 'recharts';
 import { Flame, Plus, Repeat } from 'lucide-react';
 import { formatBrl } from '../data/syntheticData';
-import { MARKET_UNIVERSE_MAP, getEffectivePrice } from '../data/marketUniverse';
 import type {
   Asset,
   DensityMode,
@@ -29,78 +31,15 @@ import {
 
 type ScenarioPreset = 'conservador' | 'base' | 'otimista';
 
-function simulatePath(
-  initialCapital: number,
-  monthlyContribution: number,
-  realReturnPct: number,
-  portfolioDyPct: number,
-  years: number,
-  reinvestDividends: boolean,
-  targetMonthlyIncome: number,
-) {
-  const monthlyGrowthRate = Math.pow(1 + realReturnPct / 100, 1 / 12) - 1;
-  const monthlyDyRate = portfolioDyPct / 100 / 12;
-  let balance = initialCapital;
-  let totalInvested = initialCapital;
-  let fireMonthReached: number | null =
-    balance * monthlyDyRate >= targetMonthlyIncome ? 0 : null;
-
-  const yearly: {
-    year: number;
-    calendarYear: number;
-    balance: number;
-    invested: number;
-    interest: number;
-    monthlyIncome: number;
-  }[] = [
-    {
-      year: 0,
-      calendarYear: 2026,
-      balance,
-      invested: totalInvested,
-      interest: 0,
-      monthlyIncome: balance * monthlyDyRate,
-    },
-  ];
-
-  const totalMonths = years * 12;
-  for (let m = 1; m <= totalMonths; m++) {
-    const dividendMonth = balance * monthlyDyRate;
-    const capitalGrowth = balance * Math.max(0, monthlyGrowthRate - monthlyDyRate);
-    balance =
-      balance +
-      capitalGrowth +
-      (reinvestDividends ? dividendMonth : 0) +
-      monthlyContribution;
-    totalInvested += monthlyContribution;
-
-    const currentPassive = balance * monthlyDyRate;
-    if (fireMonthReached === null && currentPassive >= targetMonthlyIncome) {
-      fireMonthReached = m;
-    }
-
-    if (m % 12 === 0) {
-      yearly.push({
-        year: m / 12,
-        calendarYear: 2026 + m / 12,
-        balance,
-        invested: totalInvested,
-        interest: Math.max(0, balance - totalInvested),
-        monthlyIncome: currentPassive,
-      });
-    }
-  }
-
-  return { yearly, fireMonthReached };
-}
-
 export function FireSimulatorView({
+  goal,
   assets,
   liveQuotes,
   viewportMode,
   density,
   onOpenComposer,
 }: {
+  goal?: FireGoal;
   assets: Asset[];
   liveQuotes: Record<string, LiveQuoteEntry>;
   viewportMode: ViewportMode;
@@ -110,75 +49,83 @@ export function FireSimulatorView({
   const isMasked = usePrivacyMasked();
   const isMobile = viewportMode === 'mobile';
   const portfolioTotal = useMemo(
-    () => Math.round(assets.reduce((s, a) => s + a.balanceBrl, 0)),
+    () => Math.max(0, assets.reduce((s, a) => s + a.balanceBrl, 0)),
     [assets],
   );
 
   const [preset, setPreset] = useState<ScenarioPreset>('base');
-  const [initialCapital, setInitialCapital] = useState<number>(portfolioTotal || 515000);
-  const [monthlyContribution, setMonthlyContribution] = useState<number>(4500);
-  const [targetMonthlyIncome, setTargetMonthlyIncome] = useState<number>(10000);
-  const [realReturnPct, setRealReturnPct] = useState<number>(8.5);
-  const [portfolioDyPct, setPortfolioDyPct] = useState<number>(7.2);
-  const [years, setYears] = useState<number>(20);
-  const [reinvestDividends, setReinvestDividends] = useState<boolean>(true);
+  const [initialCapital, setInitialCapital] = useState<number>(portfolioTotal);
+  const manualCapital = React.useRef(false);
+  React.useEffect(()=>{if(!manualCapital.current)setInitialCapital(portfolioTotal);},[portfolioTotal]);
+  const [monthlyContribution, setMonthlyContribution] = useState<number>(3000);
+  const [targetMonthlyIncome, setTargetMonthlyIncome] = useState<number>(goal?.monthlyIncomeBrl ?? 8000);
+  const [realReturnPct, setRealReturnPct] = useState<number>(6.5);
+  const [swrPct, setSwrPct] = useState<number>(goal?.swrPct ?? 4);
+  const [years, setYears] = useState<number>(30);
+  const [income,setIncome]=useState<FireIncome>();
+  const [status,setStatus]=useState('Consultando livro de proventos…');
+  const owner=auth.currentUser;
+  React.useEffect(()=>{
+    setIncome(undefined);
+    if (!owner) { setStatus('Histórico indisponível'); return; }
+    const controller=new AbortController();
+    const active=()=>auth.currentUser===owner && !controller.signal.aborted;
+    void apiFetch('https://comprei-no-topo-api-dotnet10-213953763714.us-west2.run.app' + '/api/v1/portfolio',{signal:controller.signal})
+      .then(async response=>{
+        if(!response.ok)throw new Error();
+        const data=await response.json();
+        if(!active())return;
+        if(data.ownerId!==owner.uid)throw new Error();
+        setIncome(data.fire?.income);
+        setStatus('Livro indisponível');
+      }).catch(()=>{if(active())setStatus('Falha ao consultar proventos');});
+    return ()=>controller.abort();
+  },[owner]);
   const [compareScenarios, setCompareScenarios] = useState<boolean>(true);
 
   const applyPreset = (next: ScenarioPreset) => {
     setPreset(next);
-    if (next === 'conservador') {
-      setRealReturnPct(6.5);
-      setPortfolioDyPct(6.0);
-    } else if (next === 'base') {
-      setRealReturnPct(8.5);
-      setPortfolioDyPct(7.2);
-    } else {
-      setRealReturnPct(11.0);
-      setPortfolioDyPct(8.0);
-    }
+    setRealReturnPct(next==='conservador'?4.5:next==='base'?6.5:8.5);
   };
 
   const projection = useMemo(() => {
     const requiredFireCapital =
-      portfolioDyPct > 0 ? (targetMonthlyIncome * 12) / (portfolioDyPct / 100) : 0;
+      swrPct > 0 ? (targetMonthlyIncome * 12) / (swrPct / 100) : 0;
 
     const baseSim = simulatePath(
       initialCapital,
       monthlyContribution,
       realReturnPct,
-      portfolioDyPct,
+      swrPct,
       years,
-      reinvestDividends,
       targetMonthlyIncome,
     );
     const consSim = simulatePath(
       initialCapital,
       monthlyContribution,
-      Math.max(3.5, realReturnPct - 2.0),
-      portfolioDyPct,
+      realReturnPct - 2,
+      swrPct,
       years,
-      reinvestDividends,
       targetMonthlyIncome,
     );
     const optSim = simulatePath(
       initialCapital,
       monthlyContribution,
       realReturnPct + 2.0,
-      portfolioDyPct,
+      swrPct,
       years,
-      reinvestDividends,
       targetMonthlyIncome,
     );
 
     const chartRows = baseSim.yearly.map((pt, i) => ({
       calendarYear: pt.calendarYear,
       year: pt.year,
-      balance: Math.round(pt.balance),
-      invested: Math.round(pt.invested),
-      interest: Math.round(pt.interest),
-      monthlyIncome: Math.round(pt.monthlyIncome),
-      conservative: Math.round(consSim.yearly[i]?.balance ?? pt.balance),
-      optimistic: Math.round(optSim.yearly[i]?.balance ?? pt.balance),
+      balance: pt.balance,
+      invested: pt.invested,
+      interest: pt.interest,
+      monthlyIncome: pt.monthlyIncome,
+      conservative: consSim.yearly[i]?.balance ?? pt.balance,
+      optimistic: optSim.yearly[i]?.balance ?? pt.balance,
     }));
 
     const finalPt = baseSim.yearly[baseSim.yearly.length - 1];
@@ -200,24 +147,19 @@ export function FireSimulatorView({
   }, [
     initialCapital,
     monthlyContribution,
-    portfolioDyPct,
+    swrPct,
     realReturnPct,
-    reinvestDividends,
     targetMonthlyIncome,
     years,
   ]);
 
   const magicNumbers = useMemo(() => {
     return assets
-      .filter((a) => a.dy12m !== null && a.dy12m > 2 && !a.customProductId)
+      .filter((a) => a.dy12m !== null && a.dy12m > 0 && Number.isFinite(a.dy12m) && a.quantity > 0 && a.fxRate>0 && a.currentPrice>0 && (liveQuotes[a.ticker]?.price ?? a.currentPrice)>0 && !a.customProductId)
       .map((a) => {
-        const sec = MARKET_UNIVERSE_MAP[a.ticker];
-        const effPrice = sec ? getEffectivePrice(sec, liveQuotes).price : a.currentPrice;
-        const monthlyDivPerUnit =
-          sec?.fiiMetrics?.ultimoRendimento ??
-          (effPrice * ((a.dy12m || 0) / 100)) / 12;
-        const magicUnits =
-          monthlyDivPerUnit > 0 ? Math.ceil(effPrice / monthlyDivPerUnit) : null;
+        const effPrice = liveQuotes[a.ticker]?.price ?? a.currentPrice;
+        const monthlyDivPerUnit = effPrice * (a.dy12m ?? 0) / 1200;
+        const magicUnits = unitsForDy(a.dy12m ?? 0);
         const selfBoughtPerMonth =
           monthlyDivPerUnit > 0 && effPrice > 0
             ? (a.quantity * monthlyDivPerUnit) / effPrice
@@ -239,12 +181,13 @@ export function FireSimulatorView({
 
   const fireMilestoneLabel = useMemo(() => {
     if (projection.fireMonthReached === null) {
-      return `Acima de ${years} anos`;
+      return `Não atingida em ${years} anos`;
     }
     if (projection.fireMonthReached === 0) return 'Meta já atingida hoje';
     const yrs = Math.floor(projection.fireMonthReached / 12);
     const mos = projection.fireMonthReached % 12;
-    const targetYear = 2026 + yrs;
+    const now=new Date();
+    const targetYear = new Date(now.getFullYear(),now.getMonth()+projection.fireMonthReached,1).getFullYear();
     return `${yrs}a ${mos}m (${targetYear})`;
   }, [projection.fireMonthReached, years]);
 
@@ -257,6 +200,7 @@ export function FireSimulatorView({
 
   return (
     <div className={density === 'compacta' ? 'space-y-4' : 'space-y-6'}>
+      <p className="text-sm">{goal ? 'Meta da carteira · revisão '+goal.revision : 'Referência padrão'} · Cenário local. Retorno real já desconta inflação. Aportes ao fim de cada mês. Retirada ilustrativa, sem saques na acumulação.</p>
       {/* 1. HERO FIRE MILESTONE SUMMARY */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
         <div className="rounded-[16px] bg-[var(--cnt-card)] border border-[var(--cnt-border-subtle)] p-4">
@@ -283,13 +227,13 @@ export function FireSimulatorView({
           <div className="text-[11px] text-[var(--cnt-text-secondary)] mt-0.5">
             Para gerar{' '}
             <CntMaskedValue value={formatBrl(targetMonthlyIncome)} placeholder="R$ •••" />/mês a{' '}
-            {portfolioDyPct.toFixed(1)}% DY
+            {swrPct.toFixed(2)}% de retirada anual
           </div>
         </div>
 
         <div className="rounded-[16px] bg-[var(--cnt-card)] border border-[var(--cnt-border-subtle)] p-4">
           <div className="text-xs text-[var(--cnt-text-secondary)]">
-            Patrimônio em {2026 + years}
+            Patrimônio em {new Date().getFullYear() + years}
           </div>
           <div className="text-xl font-semibold text-[var(--cnt-positive)] mt-1.5">
             <CntMaskedValue value={formatBrl(projection.finalBalance)} />
@@ -302,7 +246,7 @@ export function FireSimulatorView({
 
         <div className="rounded-[16px] bg-[var(--cnt-card)] border border-[var(--cnt-border-subtle)] p-4">
           <div className="text-xs text-[var(--cnt-text-secondary)]">
-            Renda passiva em {2026 + years}
+            Renda passiva em {new Date().getFullYear() + years}
           </div>
           <div className="text-xl font-semibold text-[var(--cnt-text-primary)] mt-1.5">
             <CntMaskedValue value={formatBrl(projection.finalMonthlyIncome)} />
@@ -342,15 +286,11 @@ export function FireSimulatorView({
                 </button>
               ))}
             </div>
-            <label className="inline-flex items-center gap-2 text-xs text-[var(--cnt-text-primary)] cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={reinvestDividends}
-                onChange={(e) => setReinvestDividends(e.target.checked)}
-                className="accent-[var(--cnt-primary)] w-4 h-4"
-              />
-              <span>Reinvestir proventos</span>
-            </label>
+            <button type="button" className="text-xs underline" onClick={()=>{
+              manualCapital.current=false; setInitialCapital(portfolioTotal); setMonthlyContribution(3000); setYears(30);
+              setTargetMonthlyIncome(goal?.monthlyIncomeBrl??8000); setSwrPct(goal?.swrPct??4); applyPreset('base');
+              setCompareScenarios(true);
+            }}>Restaurar referência</button>
           </div>
         }
       >
@@ -369,7 +309,7 @@ export function FireSimulatorView({
                 step="10000"
                 min="0"
                 value={initialCapital}
-                onChange={(e) => setInitialCapital(Math.max(0, Number(e.target.value) || 0))}
+                onChange={(e) => {manualCapital.current=true; setInitialCapital(Math.min(1e12, Math.max(0, Number(e.target.value) || 0)));}}
                 className="w-full min-h-[40px] px-3 rounded-[9px] bg-[var(--cnt-elevated)] border border-[var(--cnt-border-subtle)] text-xs font-semibold tnum text-[var(--cnt-text-primary)] outline-none"
               />
             </div>
@@ -383,7 +323,7 @@ export function FireSimulatorView({
               </div>
               <input
                 type="range"
-                min={500}
+                min={0}
                 max={25000}
                 step={500}
                 value={monthlyContribution}
@@ -403,9 +343,9 @@ export function FireSimulatorView({
               </div>
               <input
                 type="range"
-                min={2000}
-                max={40000}
-                step={1000}
+                min={1}
+                max={Math.max(40000,targetMonthlyIncome)}
+                step={1}
                 value={targetMonthlyIncome}
                 onChange={(e) => setTargetMonthlyIncome(Number(e.target.value))}
                 className="w-full accent-[var(--cnt-primary)] cursor-pointer"
@@ -422,7 +362,7 @@ export function FireSimulatorView({
                 </div>
                 <input
                   type="range"
-                  min={4}
+                  min={0}
                   max={14}
                   step={0.5}
                   value={realReturnPct}
@@ -433,18 +373,18 @@ export function FireSimulatorView({
 
               <div>
                 <div className="flex justify-between text-xs mb-1">
-                  <span className="text-[var(--cnt-text-secondary)]">DY carteira</span>
+                  <span className="text-[var(--cnt-text-secondary)]">Retirada anual</span>
                   <strong className="tnum text-[var(--cnt-text-primary)]">
-                    {portfolioDyPct.toFixed(1)}%
+                    {swrPct.toFixed(2)}%
                   </strong>
                 </div>
                 <input
                   type="range"
                   min={3}
-                  max={12}
-                  step={0.2}
-                  value={portfolioDyPct}
-                  onChange={(e) => setPortfolioDyPct(Number(e.target.value))}
+                  max={7}
+                  step={0.25}
+                  value={swrPct}
+                  onChange={(e) => setSwrPct(Number(e.target.value))}
                   className="w-full accent-[var(--cnt-primary)] cursor-pointer"
                 />
               </div>
@@ -604,7 +544,7 @@ export function FireSimulatorView({
                   </span>
                   <span className="inline-flex items-center gap-1.5">
                     <span className="w-3 h-0.5 bg-[#FBBF24]" />
-                    Conservador ({Math.max(3.5, realReturnPct - 2).toFixed(1)}%)
+                    Conservador ({(realReturnPct - 2).toFixed(1)}%)
                   </span>
                 </>
               )}
@@ -620,7 +560,7 @@ export function FireSimulatorView({
       {/* 3. MARCOS ANUAIS DA TRAJETÓRIA */}
       <CntSectionCard
         title="Marcos da Trajetória FIRE"
-        subtitle="Evolução de capital desembolsado, juros compostos e renda passiva mensal."
+        subtitle={fireMilestoneLabel + " · Valores em reais de hoje"}
       >
         {isMobile ? (
           <div className="space-y-2.5">
@@ -668,7 +608,7 @@ export function FireSimulatorView({
               </thead>
               <tbody className="divide-y divide-[var(--cnt-border-subtle)] tnum">
                 {milestoneRows.map((row) => {
-                  const hitFire = row.monthlyIncome >= targetMonthlyIncome;
+                  const hitFire = row.monthlyIncome >= targetMonthlyIncome - 1e-10;
                   return (
                     <tr key={row.calendarYear} className="hover:bg-[var(--cnt-elevated)]/35">
                       <td className="py-2.5 px-3 font-semibold text-[var(--cnt-text-primary)]">
@@ -704,12 +644,21 @@ export function FireSimulatorView({
       </CntSectionCard>
 
       {/* 4. EFEITO BOLA DE NEVE (NÚMERO MÁGICO) */}
+      <CntSectionCard title="Renda da carteira" subtitle={income ? income.fromExclusive+' a '+income.through+(income.complete?' · completa':' · parcial') : status}>
+        {!income || isMasked ? <p>{isMasked?'Valores ocultos':status}</p> : <>
+          <p>Recebido em 12 meses · {income.receivedBrl==null?'Indisponível':formatBrl(income.receivedBrl)}</p>
+          <p>Anunciado a receber · {income.announcedBrl==null?'Indisponível':formatBrl(income.announcedBrl)}</p>
+          <p className="text-xs">{[...income.origins,...income.fxReferences].join(' · ')} · Pendências {income.unresolved} · Imposto estimado em {income.estimatedTaxCount} parcelas</p>
+        </>}
+      </CntSectionCard>
       <CntSectionCard
         title="Efeito Bola de Neve (Número Mágico na Carteira)"
-        subtitle="Quantas cotas/ações você precisa para que o próprio dividendo mensal compre 1 nova unidade automaticamente."
+        subtitle="Extrapolação com DY informado na posição, sem data verificada. Não representa renda recebida."
       >
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4">
-          {magicNumbers.map((m) => (
+          {isMasked && <p>Valores ocultos</p>}
+          {!isMasked && !magicNumbers.length && <p>Sem DY elegível para estimar unidades.</p>}
+          {!isMasked && magicNumbers.map((m) => (
             <div
               key={m.asset.id}
               className="rounded-[14px] border border-[var(--cnt-border-subtle)] bg-[var(--cnt-elevated)]/35 p-4 flex flex-col justify-between gap-3"
@@ -729,7 +678,10 @@ export function FireSimulatorView({
                         {m.asset.ticker}
                       </div>
                       <div className="text-[11px] text-[var(--cnt-text-secondary)]">
-                        DY {m.asset.dy12m?.toFixed(2)}%
+                        DY {m.asset.dy12m?.toFixed(2)}% · sem data verificada
+                        <div>Preço · {liveQuotes[m.asset.ticker]?.source ?? 'posição'} · {liveQuotes[m.asset.ticker]?.updatedAt ?? 'sem data'}</div>
+                        <div>Câmbio da posição · {m.asset.fxRate} · sem data verificada</div>
+                        <div>Posição atual anualizada · <CntMaskedValue value={formatBrl(m.monthlyDivPerUnit * 12 * m.asset.quantity * m.asset.fxRate)} /></div>
                       </div>
                     </div>
                   </div>

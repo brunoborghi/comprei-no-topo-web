@@ -552,7 +552,7 @@ export function AtivosView({
                           {sec.ticker}
                         </span>
                         <span className="text-[11px] tnum text-[var(--cnt-text-secondary)]">
-                          · {check.score} pts
+                          {check.evaluatedCount ? check.score + ' pts' : '· Sem score'}
                         </span>
                       </div>
                       <div className="text-xs text-[var(--cnt-text-secondary)] truncate">
@@ -746,7 +746,7 @@ function SecurityRaioXPane({
 }) {
   const [subTab, setSubTab] = useState<RaioXTab>('valuation');
   const [desiredDyPct, setDesiredDyPct] = useState<number>(6);
-  const [aiCache, setAiCache] = useState<Record<string, AiAssetAnalysis>>({});
+  const [currentAnalysis, setAnalysis] = useState<AiAssetAnalysis | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
 
@@ -770,15 +770,24 @@ function SecurityRaioXPane({
     [security.ticker],
   );
 
-  const currentAnalysis = aiCache[security.ticker] || null;
+  const analysisGeneration = React.useRef(0);
+  const contextKey = JSON.stringify([security, eff.price, valuation, checklist.score]);
+  React.useLayoutEffect(() => {
+    setAnalysis(null);
+    setAiLoading(false);
+    setAiError(null);
+    return () => { analysisGeneration.current++; };
+  }, [contextKey]);
 
   const handleGenerateAiAnalysis = async (forceRefresh = false) => {
+    const generation = ++analysisGeneration.current;
+    setAnalysis(null);
     setAiLoading(true);
     setAiError(null);
     try {
       const controller = new AbortController();
       const timeoutId = window.setTimeout(() => controller.abort(), 25000);
-      const res = await apiFetch('/api/ai/analyze-asset', {
+      const res = await apiFetch('https://comprei-no-topo-api-dotnet10-213953763714.us-west2.run.app' + '/api/ai/analyze-asset', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         signal: controller.signal,
@@ -787,18 +796,14 @@ function SecurityRaioXPane({
           name: security.name,
           assetClass: security.assetClass,
           sector: security.sector,
-          price: eff.price,
+          price: eff.isLive ? eff.price : null,
           currency: security.currency,
-          score: checklist.score,
-          fundamentals: security.fiiMetrics
-            ? { ...security.fundamentals, ...security.fiiMetrics }
-            : security.fundamentals,
-          valuation,
-          dreSummary: security.dre5y,
+          score: null, fundamentals: null, valuation: null, dreSummary: null,
           forceRefresh,
         }),
       }).finally(() => window.clearTimeout(timeoutId));
       const json = (await res.json()) as {
+        insufficientData?: boolean;
         analysis?: Omit<AiAssetAnalysis, 'generatedAt' | 'model'>;
         generatedAt?: string;
         model?: string;
@@ -809,17 +814,17 @@ function SecurityRaioXPane({
       if (!res.ok || !json.analysis) {
         throw new Error(json.error || 'Falha ao gerar análise com IA.');
       }
-      setAiCache((prev) => ({
-        ...prev,
-        [security.ticker]: {
-          ...json.analysis!,
-          generatedAt: json.generatedAt || new Date().toISOString(),
-          model: json.model || 'gemini-4-hydrogen',
-          usedFallback: json.usedFallback,
-          cached: json.cached,
-        },
-      }));
+      if (generation !== analysisGeneration.current) return;
+      setAnalysis({
+        ...json.analysis,
+        summary: json.insufficientData ? 'DRE insuficiente para análise histórica. ' + json.analysis.summary : json.analysis.summary,
+        generatedAt: json.generatedAt || new Date().toISOString(),
+        model: json.model || 'IA',
+        usedFallback: json.usedFallback,
+        cached: false,
+      });
     } catch (err) {
+      if (generation !== analysisGeneration.current) return;
       if (err instanceof DOMException && err.name === 'AbortError') {
         setAiError('Tempo limite excedido ao consultar a IA. Tente novamente.');
       } else {
@@ -830,7 +835,7 @@ function SecurityRaioXPane({
         );
       }
     } finally {
-      setAiLoading(false);
+      if (generation === analysisGeneration.current) setAiLoading(false);
     }
   };
 
@@ -882,7 +887,7 @@ function SecurityRaioXPane({
               </span>
               <span className="text-[var(--cnt-text-secondary)]">·</span>
               <span className={`font-semibold tnum ${scoreTone}`}>
-                Score {checklist.score}/100 ({checklist.label})
+                {checklist.evaluatedCount ? checklist.score + '/100' : 'Sem score observado'}
               </span>
               {f.dy12m !== null && (
                 <>
@@ -1156,7 +1161,7 @@ function SecurityRaioXPane({
                 </p>
               </div>
               <div className={`text-lg font-semibold tnum ${scoreTone}`}>
-                {checklist.score}/100
+                {checklist.evaluatedCount ? checklist.score + '/100' : 'N/D'}
               </div>
             </div>
 
@@ -1357,7 +1362,7 @@ function SecurityRaioXPane({
                       ['Dívida Líq. / EBITDA', fmtMetric(f.divLiqEbitda, 'x', 2)],
                       ['Dívida Líq. / PL', fmtMetric(f.divLiqPl, 'x', 2)],
                       ['Liquidez Corrente', fmtMetric(f.liquidezCorrente, 'x', 2)],
-                      ['Liquidez Média Diária', f.liquidezMediaM ? `${security.currency === 'USD' ? 'US$' : 'R$'} ${f.liquidezMediaM.toLocaleString('pt-BR')}M` : 'N/D'],
+                      ['Liquidez Média Diária', f.liquidezMediaM != null ? `${security.currency === 'USD' ? 'US$' : 'R$'} ${f.liquidezMediaM.toLocaleString('pt-BR')}M` : 'N/D'],
                     ],
                   },
                   {

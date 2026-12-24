@@ -1,12 +1,13 @@
+import {apiFetch} from '../services/apiClient';
+import {fetchCvmFinancials,type CvmFinancialsPayload} from '../services/marketIntelligenceApi';
+import type {DynamicAssetProfile} from '../types';
 import React, { useMemo, useState } from 'react';
 import { Award, Plus, X } from 'lucide-react';
 import { formatCurrency } from '../data/syntheticData';
 import {
   MARKET_UNIVERSE,
   MARKET_UNIVERSE_MAP,
-  computeFundamentalChecklist,
-  computeValuation,
-  getEffectivePrice,
+
 } from '../data/marketUniverse';
 import type { DensityMode, LiveQuoteEntry } from '../types';
 import { CntAssetLogo, CntSectionCard } from '../components/DesignSystem';
@@ -20,13 +21,12 @@ interface MetricSpec {
   format: (val: number | null, currency: 'BRL' | 'USD') => string;
 }
 
+interface Observation {profile:DynamicAssetProfile|null;report:CvmFinancialsPayload|null}
 interface EnrichedEntry {
+  observation?: Observation;
   ticker: string;
   sec: (typeof MARKET_UNIVERSE)[number];
-  price: number;
-  pvp: number | null;
-  val: ReturnType<typeof computeValuation>;
-  check: ReturnType<typeof computeFundamentalChecklist>;
+
 }
 
 const COMPARE_METRICS: MetricSpec[] = [
@@ -35,7 +35,7 @@ const COMPARE_METRICS: MetricSpec[] = [
     group: 'Qualidade & Valuation',
     label: 'Score Fundamentalista (0–100)',
     direction: 'higher',
-    extract: (e) => e.check.score,
+    extract: () => null,
     format: (v) => (v !== null ? `${v} pts` : 'N/D'),
   },
   {
@@ -43,7 +43,7 @@ const COMPARE_METRICS: MetricSpec[] = [
     group: 'Qualidade & Valuation',
     label: 'Margem Preço Teto Bazin (6%)',
     direction: 'higher',
-    extract: (e) => e.val.bazinMarginPct,
+    extract: () => null,
     format: (v) => (v !== null ? `${v > 0 ? '+' : ''}${v.toFixed(1)}%` : 'N/D'),
   },
   {
@@ -51,7 +51,7 @@ const COMPARE_METRICS: MetricSpec[] = [
     group: 'Qualidade & Valuation',
     label: 'Margem Valor Justo Graham',
     direction: 'higher',
-    extract: (e) => e.val.grahamMarginPct,
+    extract: () => null,
     format: (v) => (v !== null ? `${v > 0 ? '+' : ''}${v.toFixed(1)}%` : 'N/D'),
   },
   {
@@ -59,7 +59,7 @@ const COMPARE_METRICS: MetricSpec[] = [
     group: 'Múltiplos',
     label: 'P/L',
     direction: 'lower',
-    extract: (e) => e.sec.fundamentals.pl,
+    extract: (e) => e.observation?.profile?.fundamentals.pl ?? null,
     format: (v) => (v !== null ? `${v.toFixed(1)}x` : 'N/D'),
   },
   {
@@ -67,7 +67,7 @@ const COMPARE_METRICS: MetricSpec[] = [
     group: 'Múltiplos',
     label: 'P/VP',
     direction: 'lower',
-    extract: (e) => e.pvp,
+    extract: (e) => e.observation?.profile?.fundamentals.pvp ?? null,
     format: (v) => (v !== null ? `${v.toFixed(2)}x` : 'N/D'),
   },
   {
@@ -75,7 +75,7 @@ const COMPARE_METRICS: MetricSpec[] = [
     group: 'Múltiplos',
     label: 'EV / EBITDA',
     direction: 'lower',
-    extract: (e) => e.sec.fundamentals.evEbitda,
+    extract: () => null,
     format: (v) => (v !== null ? `${v.toFixed(1)}x` : 'N/D'),
   },
   {
@@ -83,7 +83,7 @@ const COMPARE_METRICS: MetricSpec[] = [
     group: 'Proventos & Rentabilidade',
     label: 'Dividend Yield (12m)',
     direction: 'higher',
-    extract: (e) => e.sec.fundamentals.dy12m,
+    extract: (e) => e.observation?.profile?.dy12m ?? null,
     format: (v) => (v !== null ? `${v.toFixed(2)}%` : 'N/D'),
   },
   {
@@ -91,7 +91,7 @@ const COMPARE_METRICS: MetricSpec[] = [
     group: 'Proventos & Rentabilidade',
     label: 'ROE',
     direction: 'higher',
-    extract: (e) => e.sec.fundamentals.roePct,
+    extract: (e) => e.observation?.report?.ratios.roePct ?? null,
     format: (v) => (v !== null ? `${v.toFixed(1)}%` : 'N/D'),
   },
   {
@@ -99,7 +99,7 @@ const COMPARE_METRICS: MetricSpec[] = [
     group: 'Proventos & Rentabilidade',
     label: 'ROIC',
     direction: 'higher',
-    extract: (e) => e.sec.fundamentals.roicPct,
+    extract: (e) => e.observation?.report?.ratios.roicPct ?? null,
     format: (v) => (v !== null ? `${v.toFixed(1)}%` : 'N/D'),
   },
   {
@@ -107,7 +107,7 @@ const COMPARE_METRICS: MetricSpec[] = [
     group: 'Proventos & Rentabilidade',
     label: 'Margem Líquida',
     direction: 'higher',
-    extract: (e) => e.sec.fundamentals.margemLiquidaPct,
+    extract: (e) => e.observation?.report?.ratios.netMarginPct ?? null,
     format: (v) => (v !== null ? `${v.toFixed(1)}%` : 'N/D'),
   },
   {
@@ -115,7 +115,7 @@ const COMPARE_METRICS: MetricSpec[] = [
     group: 'Endividamento & Crescimento',
     label: 'Dívida Líq. / EBITDA',
     direction: 'lower',
-    extract: (e) => e.sec.fundamentals.divLiqEbitda,
+    extract: (e) => e.observation?.report?.ratios.netDebtToEbitda ?? null,
     format: (v) => (v !== null ? `${v.toFixed(2)}x` : 'N/D'),
   },
   {
@@ -123,7 +123,7 @@ const COMPARE_METRICS: MetricSpec[] = [
     group: 'Endividamento & Crescimento',
     label: 'CAGR Receitas (5a)',
     direction: 'higher',
-    extract: (e) => e.sec.fundamentals.cagrReceita5aPct,
+    extract: (e) => e.observation?.report?.ratios.cagrRevenue5yPct ?? null,
     format: (v) => (v !== null ? `${v.toFixed(1)}%` : 'N/D'),
   },
   {
@@ -131,7 +131,7 @@ const COMPARE_METRICS: MetricSpec[] = [
     group: 'Endividamento & Crescimento',
     label: 'CAGR Lucros (5a)',
     direction: 'higher',
-    extract: (e) => e.sec.fundamentals.cagrLucro5aPct,
+    extract: (e) => e.observation?.report?.ratios.cagrNetIncome5yPct ?? null,
     format: (v) => (v !== null ? `${v.toFixed(1)}%` : 'N/D'),
   },
   {
@@ -139,7 +139,7 @@ const COMPARE_METRICS: MetricSpec[] = [
     group: 'Risco',
     label: 'Volatilidade Anualizada',
     direction: 'lower',
-    extract: (e) => e.sec.annualVolatilityPct,
+    extract: () => null,
     format: (v) => (v !== null ? `${v.toFixed(1)}%` : 'N/D'),
   },
   {
@@ -147,7 +147,7 @@ const COMPARE_METRICS: MetricSpec[] = [
     group: 'Risco',
     label: 'Beta vs IBOV',
     direction: 'lower',
-    extract: (e) => e.sec.beta,
+    extract: () => null,
     format: (v) => (v !== null ? v.toFixed(2) : 'N/D'),
   },
 ];
@@ -167,32 +167,53 @@ export function ComparatorView({
 }) {
   const [addTicker, setAddTicker] = useState<string>('PETR4');
 
+  const [observations, setObservations] = useState<Record<string,Observation>>({});
+  const selection=compareTickers.join(',');
+  React.useEffect(()=>{
+    let active=true;
+    const controller=new AbortController();
+    setObservations({});
+    const load=async(ticker:string)=>{
+      const sec=MARKET_UNIVERSE_MAP[ticker];
+      if(!sec)return;
+      const response=await Promise.all([
+        apiFetch('https://comprei-no-topo-api-dotnet10-213953763714.us-west2.run.app' + `/api/market/profile/${encodeURIComponent(ticker)}`,{signal:controller.signal})
+          .then(async r=>r.ok?await r.json() as DynamicAssetProfile:null).catch(()=>null),
+        sec.assetClass==='Ações BR'?fetchCvmFinancials(ticker).catch(()=>null):null,
+      ] as const);
+      const [p,r]=response;
+      const profile=p?.ticker===ticker && p.assetClass===sec.assetClass && ['yahoo','brapi','hybrid'].includes(p.source)?p:null;
+      const report=r?.ticker===ticker && r.method==='annual.v1' && ['dadosdemercado_api','dump'].includes(r.source)?r:null;
+      if(active)setObservations(prev=>({...prev,[ticker]:{profile,report}}));
+    };
+    for(const ticker of new Set(selection.split(',')))void load(ticker);
+    return ()=>{active=false;controller.abort()};
+  },[selection]);
+
   const entries = useMemo<EnrichedEntry[]>(() => {
     return compareTickers
       .map((t) => MARKET_UNIVERSE_MAP[t])
       .filter(Boolean)
       .map((sec) => {
-        const eff = getEffectivePrice(sec, liveQuotes);
-        const pvp =
-          sec.fiiMetrics && sec.fiiMetrics.vpPorCota > 0
-            ? Number((eff.price / sec.fiiMetrics.vpPorCota).toFixed(2))
-            : sec.fundamentals.pvp;
-        return {
-          ticker: sec.ticker,
-          sec,
-          price: eff.price,
-          pvp,
-          val: computeValuation(sec, eff.price, 6),
-          check: computeFundamentalChecklist(sec, eff.price, 6),
+        return {ticker:sec.ticker,sec,observation:observations[sec.ticker],
         };
       });
-  }, [compareTickers, liveQuotes]);
+  }, [compareTickers, liveQuotes,observations]);
 
   const availableToAdd = useMemo(
     () => MARKET_UNIVERSE.filter((s) => !compareTickers.includes(s.ticker)),
     [compareTickers],
   );
 
+  function rankable(metric:MetricSpec,rows:EnrichedEntry[]){
+    if(new Set(rows.map(e=>e.sec.assetClass)).size!==1)return false;
+    if(["pl","pvp","dy12m"].includes(metric.id))return true;
+    const years=new Set(rows.map(e=>e.observation?.report?.fiscalYear));
+    return years.size===1 && !years.has(null) && !years.has(undefined);
+  }
+  function eligible(metric:MetricSpec,v:number|null):v is number{
+    return v!==null && Number.isFinite(v) && (!["pl","pvp"].includes(metric.id)||v>0);
+  }
   // Tally how many metrics each ticker wins
   const winCounts = useMemo(() => {
     const counts: Record<string, number> = Object.fromEntries(
@@ -203,8 +224,8 @@ export function ComparatorView({
     for (const metric of COMPARE_METRICS) {
       const valid = entries
         .map((e) => ({ ticker: e.ticker, val: metric.extract(e) }))
-        .filter((x): x is { ticker: string; val: number } => x.val !== null);
-      if (valid.length < 2) continue;
+        .filter((x): x is { ticker: string; val: number } => eligible(metric,x.val));
+      if (!rankable(metric,entries) || valid.length < 2) continue;
       const bestVal =
         metric.direction === 'higher'
           ? Math.max(...valid.map((v) => v.val))
@@ -342,7 +363,7 @@ export function ComparatorView({
                     {entry.ticker}
                   </button>
                   <div className="text-[11px] font-normal text-[var(--cnt-text-secondary)] tnum">
-                    {formatCurrency(entry.price, entry.sec.currency)}
+                    {entry.observation?.profile?.price!=null?formatCurrency(entry.observation.profile.price,entry.sec.currency):'N/D'}{entry.observation?.report?.fiscalYear && <small className='block'>Exercício {entry.observation.report.fiscalYear}</small>}
                   </div>
                 </th>
               ))}
@@ -351,9 +372,9 @@ export function ComparatorView({
           <tbody className="divide-y divide-[var(--cnt-border-subtle)] tnum">
             {COMPARE_METRICS.map((metric) => {
               const vals = entries.map((e) => metric.extract(e));
-              const numericVals = vals.filter((v): v is number => v !== null);
+              const numericVals = vals.filter((v): v is number => eligible(metric,v));
               const best =
-                numericVals.length >= 2
+                rankable(metric,entries) && numericVals.length >= 2
                   ? metric.direction === 'higher'
                     ? Math.max(...numericVals)
                     : Math.min(...numericVals)

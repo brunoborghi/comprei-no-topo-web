@@ -197,7 +197,11 @@ export function ImportExportModal({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open, onClose]);
 
+  const generation = useRef(0);
   const resetImportState = useCallback(() => {
+    generation.current++;
+    setAiLoading(false);
+    setParsingFile(false);
     setParsedFile(null);
     setParseError(null);
     setAiError(null);
@@ -212,6 +216,11 @@ export function ImportExportModal({
     setConsolidateWithMarket(true);
     if (fileInputRef.current) fileInputRef.current.value = '';
   }, []);
+
+  useEffect(() => {
+    if (!open) resetImportState();
+    return () => { generation.current++; };
+  }, [open, resetImportState]);
 
   const applyProposalToPreview = useCallback(
     (file: ParsedImportFile, nextProposal: ImportAnalysisProposal) => {
@@ -230,6 +239,7 @@ export function ImportExportModal({
 
   const runAiMapping = useCallback(
     async (file: ParsedImportFile, forceRefresh = false) => {
+      const id = ++generation.current;
       setAiLoading(true);
       setAiError(null);
       const controller = new AbortController();
@@ -240,14 +250,14 @@ export function ImportExportModal({
           headers: { 'Content-Type': 'application/json' },
           signal: controller.signal,
           body: JSON.stringify({
-            fileName: file.fileName,
+            fileName: 'arquivo',
             fileType: file.fileType,
             forceRefresh,
-            sheets: file.sheets.map((s) => ({
-              sheetName: s.sheetName,
-              headers: s.headers,
+            sheets: file.sheets.slice(0, 8).map((s, index) => ({
+              sheetName: 'Planilha ' + (index + 1),
+              headers: s.headers.slice(0, 40).filter(h => h && h.length <= 80 && !/[@\x00-\x1f]|\d{5}/.test(h)),
               rowCount: s.rows.length,
-              sampleRows: s.rows.slice(0, 12),
+              sampleRows: [],
             })),
           }),
         }).finally(() => window.clearTimeout(timeoutId));
@@ -255,11 +265,16 @@ export function ImportExportModal({
         if (!res.ok) {
           throw new Error(data?.error || 'Falha ao analisar arquivo com IA.');
         }
+        if (id !== generation.current) return;
         const rawProposal = data.proposal ?? data;
         const aiProposal: ImportAnalysisProposal = {
           detectedSource: rawProposal.detectedSource || 'Arquivo importado',
           summary: rawProposal.summary || 'Mapeamento concluído pela IA.',
-          sheets: Array.isArray(rawProposal.sheets) ? rawProposal.sheets : [],
+          sheets: rawProposal.sheets.map((mapping: ImportAnalysisProposal['sheets'][number]) => {
+            const index = file.sheets.slice(0, 8).findIndex((_, i) => 'Planilha ' + (i + 1) === mapping.sheetName);
+            if (index < 0) throw new Error('Aba desconhecida.');
+            return { ...mapping, sheetName: file.sheets[index].sheetName };
+          }),
         };
         setAiMeta({
           model: data.model || 'gemini-4-hydrogen',
@@ -269,6 +284,7 @@ export function ImportExportModal({
         });
         applyProposalToPreview(file, aiProposal);
       } catch (err) {
+        if (id !== generation.current) return;
         if (err instanceof DOMException && err.name === 'AbortError') {
           setAiError(
             'A análise por IA excedeu o tempo limite. Você pode tentar novamente ou usar o mapeamento local abaixo.',
@@ -281,7 +297,7 @@ export function ImportExportModal({
           );
         }
       } finally {
-        setAiLoading(false);
+        if (id === generation.current) setAiLoading(false);
       }
     },
     [applyProposalToPreview],
@@ -289,6 +305,8 @@ export function ImportExportModal({
 
   const useLocalFallbackMapping = useCallback(() => {
     if (!parsedFile) return;
+    generation.current++;
+    setAiLoading(false);
     const localProposal = buildHeuristicProposal(parsedFile);
     setAiError(null);
     setAiMeta({
@@ -302,9 +320,11 @@ export function ImportExportModal({
   const handleSelectedFile = useCallback(
     async (file: File) => {
       resetImportState();
+      const id = generation.current;
       setParsingFile(true);
       try {
         const parsed = await parseUploadedPortfolioFile(file);
+        if (id !== generation.current) return;
         setParsedFile(parsed);
         setParsingFile(false);
 
@@ -313,6 +333,7 @@ export function ImportExportModal({
         }
         await runAiMapping(parsed, false);
       } catch (err) {
+        if (id !== generation.current) return;
         setParsingFile(false);
         setParseError(
           err instanceof Error ? err.message : 'Erro ao ler o arquivo selecionado.',
@@ -683,7 +704,7 @@ export function ImportExportModal({
                         1. Leitura híbrida segura
                       </div>
                       <p className="text-[var(--cnt-text-secondary)] leading-relaxed">
-                        Seu arquivo é lido no navegador. Apenas os cabeçalhos e até 12 linhas de amostra vão à IA para mapear colunas com custo zero.
+                        Seu arquivo é lido no navegador. A IA recebe até 40 cabeçalhos e a contagem de linhas de até 8 abas. Os valores ficam no navegador.
                       </p>
                     </div>
                     <div className="rounded-[12px] border border-[var(--cnt-border-subtle)] p-3.5 space-y-1">
@@ -861,7 +882,7 @@ export function ImportExportModal({
                         Mapeando colunas e detectando ativos com IA...
                       </div>
                       <p className="text-xs text-[var(--cnt-text-secondary)]">
-                        Analisando cabeçalhos e amostras de {parsedFile.sheets.length} aba(s) para propor preenchimento automático.
+                        Analisando cabeçalhos de {Math.min(8, parsedFile.sheets.length)} aba(s) para propor preenchimento automático.
                       </p>
                     </div>
                   )}

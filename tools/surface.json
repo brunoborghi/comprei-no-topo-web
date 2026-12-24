@@ -1,0 +1,100 @@
+{
+  "node": [
+    "GET /.well-known/oauth-authorization-server",
+    "GET /api/ai/status",
+    "GET /api/auth/me",
+    "GET /api/health",
+    "GET /api/market/candles",
+    "GET /api/market/catalog",
+    "GET /api/market/dumps/status",
+    "GET /api/market/events",
+    "GET /api/market/financials/{ticker}",
+    "GET /api/market/investor-flow",
+    "GET /api/market/logo/{ticker}",
+    "GET /api/market/macro",
+    "GET /api/market/news",
+    "GET /api/market/profile/{ticker}",
+    "GET /api/market/quotes",
+    "GET /api/market/search",
+    "GET /api/market/treasury",
+    "GET /api/oauth/authorize",
+    "POST /api/ai/analyze-asset",
+    "POST /api/ai/analyze-import",
+    "POST /api/ai/market-briefing",
+    "POST /api/market/dumps/ingest",
+    "POST /api/oauth/authorize/issue",
+    "POST /api/oauth/token"
+  ],
+  "clients": {
+    "App.tsx": [
+      "/api/market/events",
+      "/api/market/profile/{}",
+      "/api/market/quotes",
+      "/api/v1/portfolio/targets"
+    ],
+    "components/FluidOverlays.tsx": [
+      "/api/ai/status",
+      "/api/market/search"
+    ],
+    "components/ImportExportModal.tsx": [
+      "/api/ai/analyze-import"
+    ],
+    "components/OverviewWidgets.tsx": [
+      "/api/market/news",
+      "/api/market/quotes"
+    ],
+    "services/apiClient.ts": [
+      "/api/auth/me",
+      "/api/market/logo/{}",
+      "/api/v1/portfolio"
+    ],
+    "services/marketFeed.ts": [
+      "/api/market/calendar",
+      "/api/market/news"
+    ],
+    "services/marketIntelligenceApi.ts": [
+      "/api/market/dumps/ingest",
+      "/api/market/dumps/status",
+      "/api/market/financials/{}",
+      "/api/market/investor-flow",
+      "/api/market/macro",
+      "/api/market/treasury"
+    ],
+    "views/AtivosView.tsx": [
+      "/api/ai/analyze-asset",
+      "/api/market/search"
+    ],
+    "views/ComparatorView.tsx": [
+      "/api/market/profile/{}"
+    ],
+    "views/FireSimulatorView.tsx": [
+      "/api/v1/portfolio"
+    ],
+    "views/LiveMarketView.tsx": [
+      "/api/market/candles",
+      "/api/market/quotes",
+      "/api/market/search"
+    ],
+    "views/NoticiasFocusView.tsx": [
+      "/api/ai/market-briefing"
+    ],
+    "views/RiskCerradoView.tsx": [
+      "/api/v1/portfolio"
+    ],
+    "views/ScreenerView.tsx": [
+      "/api/market/catalog"
+    ],
+    "views/TaxIrView.tsx": [
+      "/api/v1/portfolio/tax-report",
+      "/api/v1/portfolio/tax-report/reconcile"
+    ]
+  },
+  "files": {
+    "openspec/contracts/openapi.yaml": "7b3daa96eb94dfdc2a556eb7606c2d950480e9c8c2198f429cb8776cfbea490e",
+    "openspec/contracts/firestore-contract.json": "efd9e9ccf1a11308c9fc9e4704f8a5d2913ff8424fcfd92da3176bfa2a0d596a",
+    "src/services/portfolioSync.ts": "8d893b7265f097f9b73e7e1c529d8f0d0311f96532a8b7e8e8863cbbdd21dd44",
+    "src/services/portfolioCoverage.ts": "e80275d561a15a8225129cb1fd59fe0af6189c52a50421f7ba48548db46bb354",
+    "firestore.rules": "5a4d4b5329b0affa97377cd4fb63f16a4323f372b78554432087615d54e033ab"
+  },
+  "database": "ai-studio-compreinotopo-d38a7977-39d6-49f9-a2bb-429b57ab36c8"
+}

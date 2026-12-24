@@ -4,7 +4,10 @@ import {
   type MarketSnapshotSource,
 } from './portfolioSync';
 
-export type MarketDataSource = MarketSnapshotSource;
+export type MarketDataSource = MarketSnapshotSource | 'mixed' | 'unavailable' | 'tesouro_transparente';
+function canPersist(source: MarketDataSource): source is MarketSnapshotSource {
+  return ['dump', 'dadosdemercado_api', 'bcb_public', 'reference'].includes(source);
+}
 
 export type DumpDatasetKey =
   | 'financial-statements-10y'
@@ -16,18 +19,23 @@ export type DumpDatasetKey =
   | 'quotes-5y'
   | 'ibov-composition-10y';
 
+export interface Observation {source:string;referenceDate:string|null;state:string;frequency:string;collectedAt:string;publishedAt?:string|null;revision?:string|null}
 export interface MacroFocusRow {
+  weekly?:Record<string,{date:string;median:number}[]>;
+  provenance?:Observation;
   id: string;
   indicator: string;
   unit: '%' | 'R$';
-  y2026: number;
-  y2027: number;
-  y2028: number;
-  weeklyDelta: number;
-  trend4w: 'Alta' | 'Estável' | 'Queda';
+  y2026: number | null;
+  y2027: number | null;
+  y2028: number | null;
+  y2029?: number | null;
+  weeklyDelta: number | null;
+  trend4w: 'Alta' | 'Estável' | 'Queda' | 'N/D';
 }
 
 export interface YieldCurvePoint {
+  provenance?:Observation;
   maturityMonths: number;
   label: string;
   preRatePct: number;
@@ -48,14 +56,15 @@ export interface MacroHistoryPoint {
 }
 
 export interface MacroSnapshotPayload {
+  focusYears?:number[]; rateSources?:Record<string,Observation>;
   source: MarketDataSource;
   updatedAt: string;
   referenceDate: string;
   currentRates: {
-    selicPct: number;
-    cdiPct: number;
-    ipca12mPct: number;
-    usdBrl: number;
+    selicPct: number | null;
+    cdiPct: number | null;
+    ipca12mPct: number | null;
+    usdBrl: number | null;
   };
   focus: MacroFocusRow[];
   yieldCurves: YieldCurvePoint[];
@@ -63,6 +72,8 @@ export interface MacroSnapshotPayload {
 }
 
 export interface TreasuryBondItem {
+  priceKind?:string;
+  provenance?:Observation;
   id: string;
   name: string;
   category: 'Selic' | 'Prefixado' | 'IPCA+' | 'Renda+' | 'Educa+';
@@ -90,6 +101,7 @@ export interface InvestorFlowPoint {
 }
 
 export interface InvestorFlowPayload {
+  retained?:boolean; frequency?:string; complete?:boolean; previousTotalsMn?:InvestorFlowPayload['totalsMn'] | null;
   source: MarketDataSource;
   range: '30d' | '12m' | '5y';
   updatedAt: string;
@@ -110,16 +122,16 @@ export interface CvmIncomeRow {
   ebitdaBn: number | null;
   ebitBn: number | null;
   netIncomeBn: number;
-  netMarginPct: number;
+  netMarginPct: number | null;
 }
 
 export interface CvmBalanceRow {
   year: number;
-  totalAssetsBn: number;
-  cashAndEquivalentsBn: number;
-  grossDebtBn: number;
-  netDebtBn: number;
-  equityBn: number;
+  totalAssetsBn: number | null;
+  cashAndEquivalentsBn: number | null;
+  grossDebtBn: number | null;
+  netDebtBn: number | null;
+  equityBn: number | null;
 }
 
 export interface CvmCashFlowRow {
@@ -139,6 +151,9 @@ export interface CvmDocumentItem {
 }
 
 export interface CvmFinancialsPayload {
+  method?: string;
+  fiscalYear?: number | null;
+  reasons?: Record<string,string>;
   ticker: string;
   companyName: string;
   cvmCode: number | null;
@@ -195,6 +210,9 @@ export interface DumpIngestResponse {
 
 export function formatMarketSourceLabel(source: MarketDataSource): string {
   switch (source) {
+    case 'mixed': return 'Fontes por série';
+    case 'unavailable': return 'Indisponível';
+    case 'tesouro_transparente': return 'Tesouro Transparente';
     case 'dump':
       return 'Snapshot Local (Dump .jsonl.zip)';
     case 'dadosdemercado_api':
@@ -207,7 +225,7 @@ export function formatMarketSourceLabel(source: MarketDataSource): string {
 }
 
 export async function fetchMacroSnapshot(): Promise<MacroSnapshotPayload> {
-  const res = await apiFetch('/api/market/macro');
+  const res = await apiFetch('https://comprei-no-topo-api-dotnet10-213953763714.us-west2.run.app' + '/api/market/macro');
   if (!res.ok) {
     const err = (await res.json().catch(() => ({}))) as { error?: string };
     throw new Error(err.error || 'Não foi possível carregar os dados macroeconômicos.');
@@ -216,7 +234,7 @@ export async function fetchMacroSnapshot(): Promise<MacroSnapshotPayload> {
 }
 
 export async function fetchTreasurySnapshot(): Promise<TreasurySnapshotPayload> {
-  const res = await apiFetch('/api/market/treasury');
+  const res = await apiFetch('https://comprei-no-topo-api-dotnet10-213953763714.us-west2.run.app' + '/api/market/treasury');
   if (!res.ok) {
     const err = (await res.json().catch(() => ({}))) as { error?: string };
     throw new Error(err.error || 'Não foi possível carregar as taxas do Tesouro Direto.');
@@ -225,7 +243,7 @@ export async function fetchTreasurySnapshot(): Promise<TreasurySnapshotPayload> 
 }
 
 export async function fetchInvestorFlow(range: '30d' | '12m' | '5y'): Promise<InvestorFlowPayload> {
-  const res = await apiFetch(`/api/market/investor-flow?range=${encodeURIComponent(range)}`);
+  const res = await apiFetch('https://comprei-no-topo-api-dotnet10-213953763714.us-west2.run.app' + `/api/market/investor-flow?range=${encodeURIComponent(range)}`);
   if (!res.ok) {
     const err = (await res.json().catch(() => ({}))) as { error?: string };
     throw new Error(err.error || 'Não foi possível carregar o fluxo de investidores da B3.');
@@ -235,7 +253,7 @@ export async function fetchInvestorFlow(range: '30d' | '12m' | '5y'): Promise<In
 
 export async function fetchCvmFinancials(ticker: string): Promise<CvmFinancialsPayload | null> {
   const clean = ticker.trim().toUpperCase().replace(/\.SA$/, '');
-  const res = await apiFetch(`/api/market/financials/${encodeURIComponent(clean)}`);
+  const res = await apiFetch('https://comprei-no-topo-api-dotnet10-213953763714.us-west2.run.app' + `/api/market/financials/${encodeURIComponent(clean)}`);
   if (res.status === 404) return null;
   if (!res.ok) {
     const err = (await res.json().catch(() => ({}))) as { error?: string };
@@ -334,7 +352,7 @@ export async function syncMarketSnapshotsToFirestore(
 ): Promise<number> {
   let synced = 0;
 
-  if (bundle.macro) {
+  if (bundle.macro && canPersist(bundle.macro.source)) {
     await saveCloudMarketSnapshot(
       uid,
       'macro',
@@ -354,7 +372,7 @@ export async function syncMarketSnapshotsToFirestore(
     synced += 1;
   }
 
-  if (bundle.treasury) {
+  if (bundle.treasury && canPersist(bundle.treasury.source)) {
     await saveCloudMarketSnapshot(
       uid,
       'treasury',
@@ -370,7 +388,7 @@ export async function syncMarketSnapshotsToFirestore(
     synced += 1;
   }
 
-  if (bundle.investorFlow) {
+  if (bundle.investorFlow && canPersist(bundle.investorFlow.source)) {
     await saveCloudMarketSnapshot(
       uid,
       'investor_flow',

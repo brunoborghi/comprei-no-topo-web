@@ -110,7 +110,7 @@ export const APP_NAV: NavSpec[] = [
     id: 'ir',
     group: 'Planejamento',
     label: 'Imposto de Renda',
-    subtitle: 'Apuração mensal (DARF), isenção de R$ 20 mil e compensações',
+    subtitle: 'Conferência de operações, bens e rendimentos',
     icon: ReceiptText,
   },
 ];

@@ -1056,7 +1056,7 @@ async function fetchDynamicAssetProfile(ticker: string): Promise<DynamicAssetPro
     (typeof meta?.regularMarketVolume === 'number' ? meta.regularMarketVolume : null) ??
     listHit?.volume ??
     null;
-  const liquidezMediaM = volRaw && price ? Number(((volRaw * price) / 1e6).toFixed(2)) : null;
+  const liquidezMediaM = null;
 
   const profile: DynamicAssetProfilePayload = {
     ticker: clean,
@@ -1103,16 +1103,6 @@ const AI_FALLBACK_TIMEOUT_MS = 14000;
 const AI_PRIMARY_COOLDOWN_MS = 5 * 60 * 1000;
 
 let primaryModelCooldownUntil = 0;
-
-interface AiCacheEntry {
-  data: unknown;
-  model: string;
-  usedFallback: boolean;
-  generatedAt: string;
-  expiresAt: number;
-}
-
-const aiResponseCache = new Map<string, AiCacheEntry>();
 
 function isGeminiConfigured(): boolean {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -1167,7 +1157,7 @@ function isTransientAiError(err: unknown): boolean {
 function formatFriendlyAiError(err: unknown): { status: number; message: string } {
   const raw = err instanceof Error ? err.message : String(err);
   if (raw.includes('GEMINI_API_KEY')) {
-    return { status: 503, message: raw };
+    return { status: 503, message: "IA indisponível no momento." };
   }
   if (/PERMISSION_DENIED|API_KEY_INVALID|403|401/i.test(raw)) {
     return {
@@ -1192,7 +1182,7 @@ function formatFriendlyAiError(err: unknown): { status: number; message: string 
   }
   return {
     status: 502,
-    message: raw.slice(0, 260) || 'Erro ao processar resposta da IA no servidor.',
+    message: 'Erro ao processar resposta da IA no servidor.',
   };
 }
 
@@ -1207,30 +1197,11 @@ async function runResilientGeminiJson<T>({
   prompt,
   systemInstruction,
   schema,
-  cacheKey,
-  cacheTtlMs,
-  forceRefresh = false,
 }: {
   prompt: string;
   systemInstruction: string;
   schema: Record<string, unknown>;
-  cacheKey?: string;
-  cacheTtlMs?: number;
-  forceRefresh?: boolean;
 }): Promise<{ data: T; model: string; usedFallback: boolean; cached: boolean; generatedAt: string }> {
-  if (cacheKey && !forceRefresh) {
-    const hit = aiResponseCache.get(cacheKey);
-    if (hit && hit.expiresAt > Date.now()) {
-      return {
-        data: hit.data as T,
-        model: hit.model,
-        usedFallback: hit.usedFallback,
-        cached: true,
-        generatedAt: hit.generatedAt,
-      };
-    }
-  }
-
   const now = Date.now();
   const skipPrimary = primaryModelCooldownUntil > now;
 
@@ -1297,20 +1268,6 @@ async function runResilientGeminiJson<T>({
 
         if (step.isPrimary) {
           primaryModelCooldownUntil = 0;
-        }
-
-        if (cacheKey && cacheTtlMs && cacheTtlMs > 0) {
-          if (aiResponseCache.size > 120) {
-            const firstKey = aiResponseCache.keys().next().value;
-            if (firstKey) aiResponseCache.delete(firstKey);
-          }
-          aiResponseCache.set(cacheKey, {
-            data: parsed,
-            model: step.model,
-            usedFallback,
-            generatedAt,
-            expiresAt: Date.now() + cacheTtlMs,
-          });
         }
 
         return {
@@ -1618,6 +1575,11 @@ async function startServer() {
     });
   });
 
+  app.use('/api/ai', (_req, res, next) => {
+    res.set('Cache-Control', 'private, no-store');
+    next();
+  });
+
   // AI Service Operational Status (no secrets exposed)
   app.get('/api/ai/status', (_req, res) => {
     res.json({
@@ -1626,7 +1588,7 @@ async function startServer() {
       fallbackModel: AI_FALLBACK_MODEL,
       primaryInCooldown: primaryModelCooldownUntil > Date.now(),
       tier: 'free',
-      cacheEntries: aiResponseCache.size,
+      cacheEntries: 0,
     });
   });
 
@@ -1667,18 +1629,10 @@ async function startServer() {
         'Responda em português brasileiro claro, objetivo e técnico, sem recomendação direta de compra ou venda, focando em leitura de múltiplos, qualidade operacional, sustentabilidade de proventos e principais riscos.',
       ].join('\n');
 
-      const priceTag =
-        typeof body.price === 'number' && Number.isFinite(body.price)
-          ? body.price.toFixed(1)
-          : 'na';
-
       const result = await runResilientGeminiJson<Record<string, unknown>>({
         prompt,
         systemInstruction:
           'Você é um analista CNPI educacional de uma plataforma financeira brasileira. Produza análises concisas, rigorosas e imparciais baseadas estritamente nos indicadores fornecidos. Nunca invente números que não foram informados; quando um indicador for null/N/D, reconheça a ausência.',
-        cacheKey: `analyze-asset:${ticker}:${priceTag}`,
-        cacheTtlMs: 15 * 60 * 1000,
-        forceRefresh: Boolean(body.forceRefresh),
         schema: {
           type: 'object',
           properties: {
@@ -1723,6 +1677,7 @@ async function startServer() {
 
       res.json({
         analysis: result.data,
+        insufficientData: !Array.isArray(body.dreSummary) || body.dreSummary.length === 0,
         generatedAt: result.generatedAt,
         model: result.model,
         usedFallback: result.usedFallback,
@@ -2257,14 +2212,10 @@ async function startServer() {
         'Responda em português brasileiro claro, analítico, direto e educacional, sem recomendações diretas de compra ou venda. Conecte o cenário macro (juros, inflação, câmbio, bolsa global) com o perfil da carteira informada.',
       ].join('\n');
 
-      const cacheSig = `${portfolioTickers.slice(0, 6).join(',')}|${(headlines[0] || '').slice(0, 40)}`;
       const result = await runResilientGeminiJson<Record<string, unknown>>({
         prompt,
         systemInstruction:
           'Você é o estrategista-chefe educacional de uma plataforma brasileira de investimentos. Produza um briefing diário conciso, realista e objetivo baseado exclusivamente nos dados recebidos.',
-        cacheKey: `market-briefing:${cacheSig}`,
-        cacheTtlMs: 10 * 60 * 1000,
-        forceRefresh: Boolean(body.forceRefresh),
         schema: {
           type: 'object',
           properties: {
@@ -2336,49 +2287,27 @@ async function startServer() {
       }>;
     };
 
-    const fileName =
-      typeof body.fileName === 'string' ? body.fileName.trim().slice(0, 120) : 'arquivo';
-    const fileType =
-      typeof body.fileType === 'string' ? body.fileType.trim().slice(0, 20) : 'csv';
-
     if (!Array.isArray(body.sheets) || body.sheets.length === 0) {
       res.status(400).json({ error: 'Envie ao menos uma aba ou tabela com amostras para análise.' });
       return;
     }
 
-    const sanitizedSheets = body.sheets.slice(0, 8).map((s, idx) => {
-      const sheetName =
-        typeof s.sheetName === 'string' && s.sheetName.trim()
-          ? s.sheetName.trim().slice(0, 60)
-          : `Planilha ${idx + 1}`;
-      const headers = Array.isArray(s.headers)
-        ? s.headers.slice(0, 40).map((h) => String(h ?? '').trim().slice(0, 80))
-        : [];
-      const rowCount = typeof s.rowCount === 'number' ? Math.max(0, Math.round(s.rowCount)) : 0;
-      const sampleRows = Array.isArray(s.sampleRows)
-        ? s.sampleRows.slice(0, 12).map((row) => {
-            if (!row || typeof row !== 'object') return {};
-            const out: Record<string, string> = {};
-            for (const h of headers.slice(0, 24)) {
-              const val = (row as Record<string, unknown>)[h];
-              if (val !== undefined && val !== null && String(val).trim() !== '') {
-                out[h] = String(val).trim().slice(0, 100);
-              }
-            }
-            return out;
-          })
-        : [];
-      return { sheetName, headers, rowCount, sampleRows };
-    });
+    const sheets = body.sheets.slice(0, 8);
+    const sanitizedSheets = sheets.map((sheet, index) => ({
+      sheetName: 'Planilha ' + (index + 1),
+      headers: Array.isArray(sheet.headers) ? sheet.headers.slice(0, 40).map(h => String(h ?? '').trim())
+        .filter(h => h && h.length <= 80 && !/[@\x00-\x1f]|\d{5}/.test(h)) : [],
+      rowCount: typeof sheet.rowCount === 'number' ? Math.max(0, Math.round(sheet.rowCount)) : 0,
+    }));
 
     try {
       const prompt = [
-        `Você recebeu a estrutura e amostras do arquivo "${fileName}" (tipo: ${fileType}) exportado pelo investidor.`,
+        'Analise somente o esquema de colunas. Preserve Planilha N. Indique incerteza sem inventar dados.',
         `Abas / tabelas encontradas: ${JSON.stringify(sanitizedSheets)}`,
         'Identifique a provável origem do arquivo (ex: B3 / Área do Investidor, Investidor10, Kinvo, StatusInvest, nota de corretora ou planilha pessoal) e, para CADA aba, determine:',
         '1) category: "transactions" (negociações/compras/vendas/aportes), "positions" (posição consolidada de carteira/saldos), "dividends" (proventos/dividendos/JCP/rendimentos), "custom_products" (previdência privada VGBL/PGBL, fundos ou renda fixa customizada com curva de juros), ou "ignore" (se for capa/resumo vazio/metadados).',
         '2) columnMap: mapeie cada campo normalizado para o NOME EXATO de uma das colunas presentes em "headers" daquela aba, ou null se a coluna não existir. Nunca invente nomes de colunas que não estejam em headers.',
-        '3) defaultAssetClass, defaultTransactionType e currency ("BRL" ou "USD") conforme o conteúdo das amostras.',
+        '3) defaultAssetClass, defaultTransactionType e currency ("BRL" ou "USD") somente quando explícito nas colunas.',
         '4) notes: observação curta e prática em português explicando o mapeamento proposto.',
       ].join('\n');
 
@@ -2494,7 +2423,15 @@ async function startServer() {
       });
 
       res.json({
-        proposal: result.data,
+        proposal: {
+          ...result.data,
+          sheets: (result.data.sheets as Record<string, unknown>[]).map(mapping => {
+            const index = sanitizedSheets.findIndex(sheet => sheet.sheetName === mapping.sheetName);
+            if (index < 0) throw new Error('Aba desconhecida');
+            return { ...mapping, sheetName: sheets[index].sheetName ?? mapping.sheetName };
+          }),
+        },
+        coverage: { sheets: sheets.length, sampleRows: 0, schemaOnly: true },
         model: result.model,
         usedFallback: result.usedFallback,
         generatedAt: result.generatedAt,

@@ -47,7 +47,13 @@ export async function getActiveBearerToken(forceRefresh = false): Promise<string
  * - Broadcasts allowlist rejection on 403
  */
 export async function apiFetch(input: string, init: RequestInit = {}): Promise<Response> {
+  const origin = auth.currentUser;
+  const ensureSession = () => {
+    if ((input.includes('/ai/') || input.includes('/portfolio/tax-report') || input.includes('/api/v1/portfolio')) && auth.currentUser !== origin)
+      throw new DOMException('Sessão alterada', 'AbortError');
+  };
   const token = await getActiveBearerToken(false);
+  ensureSession();
   if (!token) {
     return new Response(
       JSON.stringify({ error: 'Sessão não autenticada.', code: 'UNAUTHENTICATED' }),
@@ -67,7 +73,9 @@ export async function apiFetch(input: string, init: RequestInit = {}): Promise<R
   });
 
   if (res.status === 401) {
+    ensureSession();
     const refreshed = await getActiveBearerToken(true);
+    ensureSession();
     if (refreshed && refreshed !== token) {
       res = await fetch(input, {
         ...init,
@@ -76,6 +84,7 @@ export async function apiFetch(input: string, init: RequestInit = {}): Promise<R
     }
   }
 
+  ensureSession();
   if (res.status === 403) {
     try {
       const clone = res.clone();

@@ -1,3 +1,4 @@
+import type {FireGoal} from '../services/fireProjection';
 import React, { useMemo, useState } from 'react';
 import {
   Bar,
@@ -129,6 +130,7 @@ function StackedSegmentShape(props: {
 }
 
 export function FluxoRendaView({
+  fireGoal,
   transactions,
   assets,
   corporateEventsByTicker = {},
@@ -144,6 +146,7 @@ export function FluxoRendaView({
   onOpenAsset,
 }: {
   transactions: Transaction[];
+  fireGoal?: FireGoal;
   assets: Asset[];
   corporateEventsByTicker?: Record<string, CorporateEvent[]>;
   corporateEventOverrides?: CorporateEventOverride[];
@@ -465,7 +468,8 @@ export function FluxoRendaView({
     const bestMonth = [...monthlyBars].sort((a, b) => b.received - a.received)[0];
     const yocPct = totalPortfolioInvested > 0 ? (received / totalPortfolioInvested) * 100 : 0;
     const dyPct = totalPortfolioBalance > 0 ? (received / totalPortfolioBalance) * 100 : 0;
-    const fireCoveragePct = Math.min(100, (monthlyAvg / 10000) * 100);
+    const fireCapital = (fireGoal?.monthlyIncomeBrl ?? 8000) * 1200 / (fireGoal?.swrPct ?? 4);
+    const fireCoveragePct = Math.min(100, Math.max(0,totalPortfolioBalance) / fireCapital * 100);
 
     // YoY growth based on annual series
     const y2026 = DIVIDEND_YOY_ANNUAL[DIVIDEND_YOY_ANNUAL.length - 1];
@@ -491,6 +495,7 @@ export function FluxoRendaView({
       cagr3yPct,
     };
   }, [
+    fireGoal,
     monthlyBars,
     scaledMatrix,
     totalPortfolioBalance,
@@ -703,7 +708,7 @@ export function FluxoRendaView({
             <span className="text-xs font-normal text-[var(--cnt-text-secondary)]">/dia</span>
           </div>
           <div className="mt-1 text-[11px] text-[var(--cnt-text-secondary)]">
-            Cobertura sobre meta de R$ 10k/mês
+            {fireGoal?'Progresso patrimonial · meta da carteira':'Progresso patrimonial · referência padrão'}
           </div>
         </div>
 

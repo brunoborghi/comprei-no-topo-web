@@ -359,7 +359,7 @@ export function LiveMarketView({
   const fetchIndices = useCallback(async () => {
     try {
       const symbols = GLOBAL_INDICES.map((i) => i.symbol).join(',');
-      const res = await apiFetch(`/api/market/quotes?tickers=${encodeURIComponent(symbols)}`);
+      const res = await apiFetch('https://comprei-no-topo-api-dotnet10-213953763714.us-west2.run.app' + `/api/market/quotes?tickers=${encodeURIComponent(symbols)}`);
       if (!res.ok) return;
       const json = (await res.json()) as { quotes?: Record<string, LiveQuoteEntry> };
       if (json.quotes) {
@@ -382,7 +382,7 @@ export function LiveMarketView({
         setCandleData(null);
 
         try {
-          const url = `/api/market/candles?symbol=${encodeURIComponent(
+          const url = 'https://comprei-no-topo-api-dotnet10-213953763714.us-west2.run.app' + `/api/market/candles?symbol=${encodeURIComponent(
             activeSymbol,
           )}&range=${encodeURIComponent(activeTimeframe.range)}&interval=${encodeURIComponent(
             activeTimeframe.interval,
@@ -414,7 +414,7 @@ export function LiveMarketView({
       // Silent auto-refresh (keep existing candles visible if transient error happens)
       setRefreshingSilently(true);
       try {
-        const url = `/api/market/candles?symbol=${encodeURIComponent(
+        const url = 'https://comprei-no-topo-api-dotnet10-213953763714.us-west2.run.app' + `/api/market/candles?symbol=${encodeURIComponent(
           activeSymbol,
         )}&range=${encodeURIComponent(activeTimeframe.range)}&interval=${encodeURIComponent(
           activeTimeframe.interval,
@@ -1362,9 +1362,9 @@ export function LiveMarketView({
                 {candleData && (
                   <>
                     <span className="text-sm sm:text-base font-semibold tnum text-[var(--cnt-text-primary)] shrink-0">
-                      {formatMarketPrice(candleData.regularMarketPrice, candleData.currency, activeSymbol)}
+                      {candleData.regularMarketPrice==null?'N/D':formatMarketPrice(candleData.regularMarketPrice, candleData.currency, activeSymbol)}
                     </span>
-                    {candleData.changePct !== null && (
+                    {candleData.changePct != null && (
                       <span
                         className={`text-xs font-semibold tnum shrink-0 ${
                           candleData.changePct >= 0
@@ -1642,10 +1642,10 @@ export function LiveMarketView({
                 </h2>
                 {candleData && (
                   <span className="text-base font-semibold tnum text-[var(--cnt-text-primary)] shrink-0">
-                    {formatMarketPrice(candleData.regularMarketPrice, candleData.currency, activeSymbol)}
+                    {candleData.regularMarketPrice==null?'N/D':formatMarketPrice(candleData.regularMarketPrice, candleData.currency, activeSymbol)}
                   </span>
                 )}
-                {candleData && candleData.changePct !== null && (
+                {candleData && candleData.changePct != null && (
                   <span
                     className={`text-xs font-semibold tnum shrink-0 ${
                       candleData.changePct >= 0
@@ -1895,9 +1895,9 @@ export function LiveMarketView({
                   {candleData.name} · {candleData.exchange}
                 </span>
                 <span className="text-lg font-semibold tnum text-[var(--cnt-text-primary)]">
-                  {formatMarketPrice(candleData.regularMarketPrice, candleData.currency, activeSymbol)}
+                  {candleData.regularMarketPrice==null?'N/D':formatMarketPrice(candleData.regularMarketPrice, candleData.currency, activeSymbol)}
                 </span>
-                {candleData.changePct !== null && (
+                {candleData.changePct != null && (
                   <span
                     className={`text-xs font-semibold tnum ${
                       candleData.changePct >= 0

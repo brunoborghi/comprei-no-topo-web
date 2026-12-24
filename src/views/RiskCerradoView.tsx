@@ -1,3 +1,6 @@
+import { auth } from '../firebase';
+import { apiFetch } from '../services/apiClient';
+import { sample, metricLabel, readRisk, type RiskReport } from '../services/observedRisk';
 import React, { useMemo, useState } from 'react';
 import {
   Check,
@@ -38,7 +41,7 @@ export function RiskCerradoView({
   assets: Asset[];
   liveQuotes: Record<string, LiveQuoteEntry>;
   cerradoNotes: Record<string, number>;
-  onSaveCerradoNotes: (next: Record<string, number>) => void;
+  onSaveCerradoNotes: (next: Record<string, number>) => Promise<boolean>;
   onOpenSecurity: (ticker: string) => void;
   onOpenComposer: (opts?: { ticker?: string; type?: TransactionType }) => void;
   density: DensityMode;
@@ -51,6 +54,28 @@ export function RiskCerradoView({
     setDraftNotes(cerradoNotes);
   }, [cerradoNotes]);
 
+  const [report, setReport] = useState<RiskReport>();
+  const [status, setStatus] = useState('Consultando série mensal…');
+  const [attempt, setAttempt] = useState(0);
+  const owner = auth.currentUser;
+  React.useEffect(() => {
+    setReport(undefined);
+    if (!owner) { setStatus('Entre para consultar o histórico.'); return; }
+    const controller = new AbortController();
+    const active = () => !controller.signal.aborted && auth.currentUser === owner;
+    setStatus('Consultando série mensal…');
+    void apiFetch('https://comprei-no-topo-api-dotnet10-213953763714.us-west2.run.app' + '/api/v1/portfolio', {signal:controller.signal})
+      .then(async response => {
+        if (!response.ok) throw new Error();
+        const result = readRisk(await response.json(), owner.uid);
+        if (!active()) return;
+        setReport(result);
+        setStatus(result ? '' : 'Sem série verificada para a carteira.');
+      }).catch(() => { if (active()) setStatus('Falha ao consultar risco.'); });
+    return () => controller.abort();
+  }, [owner, attempt]);
+  const exposure = report?.rates.reduce((sum,r)=>sum+r.balance,0) ?? 0;
+  const covered = report?.rates.reduce((sum,r)=>sum+(r.impact200Bp==null ? 0 : r.balance),0) ?? 0;
   const risk = useMemo(() => computePortfolioRiskMetrics(assets), [assets]);
 
   const parsedContribution = Math.max(0, Number(contribution.replace(',', '.')) || 0);
@@ -71,13 +96,13 @@ export function RiskCerradoView({
       if (!sec) continue;
       const eff = getEffectivePrice(sec, liveQuotes);
       const check = computeFundamentalChecklist(sec, eff.price);
-      next[a.ticker] = Math.max(1, Math.min(10, Math.round(check.score / 10)));
+      if (check.evaluatedCount) next[a.ticker] = Math.max(1, Math.min(10, Math.round(check.score / 10)));
     }
     setDraftNotes(next);
   };
 
-  const handleSaveNotes = () => {
-    onSaveCerradoNotes(draftNotes);
+  const handleSaveNotes = async () => {
+    if (!await onSaveCerradoNotes(draftNotes)) return;
     setSavedToast(true);
     setTimeout(() => setSavedToast(false), 2000);
   };
@@ -92,61 +117,24 @@ export function RiskCerradoView({
 
   return (
     <div className={density === 'compacta' ? 'space-y-4' : 'space-y-6'}>
-      {/* 1. QUANTITATIVE RISK STRIP */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-        <div className="rounded-[16px] bg-[var(--cnt-card)] border border-[var(--cnt-border-subtle)] p-4">
-          <div className="flex items-center justify-between text-xs text-[var(--cnt-text-secondary)]">
-            <span>Índice de Sharpe</span>
-            <CntInfoHint text="Mede retorno excedente sobre a Selic (11,75% a.a.) por unidade de volatilidade. Acima de 0,5 indica boa eficiência risco-retorno." />
-          </div>
-          <div className="text-2xl font-semibold tnum text-[var(--cnt-text-primary)] mt-1">
-            {risk.sharpeRatio.toFixed(2)}
-          </div>
-          <div className="text-[11px] text-[var(--cnt-text-secondary)] mt-0.5">
-            Base Selic 11,75% a.a.
-          </div>
-        </div>
-
-        <div className="rounded-[16px] bg-[var(--cnt-card)] border border-[var(--cnt-border-subtle)] p-4">
-          <div className="text-xs text-[var(--cnt-text-secondary)]">Volatilidade Anual</div>
-          <div className="text-2xl font-semibold tnum text-[var(--cnt-text-primary)] mt-1">
-            {risk.annualVolatilityPct.toFixed(1)}%
-          </div>
-          <div className="text-[11px] text-[var(--cnt-positive)] mt-0.5">
-            Risco moderado-equilibrado
+      <CntSectionCard title="Risco da carteira" subtitle={report ? report.from + ' a ' + report.through + ' · Dietz modificado em reais · Revisão ' + report.revision : status}>
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          {(['volatility','sharpe','beta'] as const).map(key => {
+            const m = report?.portfolio[key];
+            return <div key={key} className="rounded-xl bg-[var(--cnt-elevated)] p-3">
+              <div className="text-xs">{{volatility:'Volatilidade anual',sharpe:'Sharpe · CDI',beta:'Beta · IBOV'}[key]}</div>
+              <div className="text-2xl font-semibold tnum my-1">{metricLabel(m,key === 'volatility' ? '%' : '')}</div>
+              <div className="text-xs">{sample(m)}</div>
+            </div>;
+          })}
+          <div className="rounded-xl bg-[var(--cnt-elevated)] p-3">
+            <div className="text-xs">Posições efetivas</div>
+            <div className="text-2xl font-semibold my-1">{risk.effectivePositions?.toFixed(1) ?? '—'}</div>
+            <div className="text-xs">Pelos pesos atuais</div>
           </div>
         </div>
-
-        <div className="rounded-[16px] bg-[var(--cnt-card)] border border-[var(--cnt-border-subtle)] p-4">
-          <div className="text-xs text-[var(--cnt-text-secondary)]">Beta vs IBOV</div>
-          <div className="text-2xl font-semibold tnum text-[var(--cnt-text-primary)] mt-1">
-            {risk.portfolioBeta.toFixed(2)}
-          </div>
-          <div className="text-[11px] text-[var(--cnt-text-secondary)] mt-0.5">
-            {risk.portfolioBeta < 0.85 ? 'Mais defensiva que o índice' : 'Sensibilidade próxima ao IBOV'}
-          </div>
-        </div>
-
-        <div className="rounded-[16px] bg-[var(--cnt-card)] border border-[var(--cnt-border-subtle)] p-4">
-          <div className="text-xs text-[var(--cnt-text-secondary)]">Drawdown Máximo (12m)</div>
-          <div className="text-2xl font-semibold tnum text-[var(--cnt-warning)] mt-1">
-            {risk.maxDrawdownPct.toFixed(2)}%
-          </div>
-          <div className="text-[11px] text-[var(--cnt-text-secondary)] mt-0.5">
-            Maior queda pico-a-vale
-          </div>
-        </div>
-
-        <div className="rounded-[16px] bg-[var(--cnt-card)] border border-[var(--cnt-border-subtle)] p-4 col-span-2 sm:col-span-1">
-          <div className="text-xs text-[var(--cnt-text-secondary)]">Diversificação</div>
-          <div className="text-2xl font-semibold tnum text-[var(--cnt-positive)] mt-1">
-            {risk.diversificationScore}/100
-          </div>
-          <div className="text-[11px] text-[var(--cnt-text-secondary)] mt-0.5">
-            Baixa correlação média
-          </div>
-        </div>
-      </div>
+        {owner && <button type="button" className="mt-3 text-sm underline" onClick={()=>setAttempt(v=>v+1)}>Atualizar histórico</button>}
+      </CntSectionCard>
 
       {/* 2. DIAGRAMA DO CERRADO — REBALANCEAMENTO INTELIGENTE POR NOTAS (0-10) */}
       <CntSectionCard
@@ -170,7 +158,7 @@ export function RiskCerradoView({
                   className="min-h-[36px] px-2.5 rounded-[9px] border border-[var(--cnt-border-subtle)] text-xs text-[var(--cnt-text-secondary)] inline-flex items-center gap-1 cursor-pointer"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
-                  Resetar
+                  Restaurar notas
                 </button>
                 <button
                   type="button"
@@ -329,61 +317,29 @@ export function RiskCerradoView({
         </div>
       </CntSectionCard>
 
-      {/* 3. CORRELATION MATRIX HEATMAP */}
-      <CntSectionCard
-        title="Matriz de Correlação entre Ativos da Carteira"
-        subtitle="Valores próximos a +1,00 movem-se juntos (risco concentrado); valores próximos a 0 ou negativos oferecem proteção."
-      >
-        <div className="overflow-x-auto -mx-2 px-2">
-          <table className="w-full min-w-[660px] border-separate border-spacing-1 text-[11px] tnum">
-            <thead>
-              <tr className="text-[var(--cnt-text-secondary)]">
-                <th className="text-left py-1.5 px-2">Ativo</th>
-                {risk.correlationMatrix.map((c) => (
-                  <th key={c.ticker} className="text-center font-medium py-1.5 px-1">
-                    {c.ticker}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {risk.correlationMatrix.map((row) => (
-                <tr key={row.ticker}>
-                  <td className="font-semibold text-[var(--cnt-text-primary)] py-1.5 px-2">
-                    {row.ticker}
-                  </td>
-                  {row.values.map((cell) => (
-                    <td key={cell.ticker} className="p-0">
-                      <div
-                        className={`min-h-[34px] rounded-[7px] flex items-center justify-center ${getCorrCellStyle(
-                          cell.corr,
-                        )}`}
-                      >
-                        {cell.corr.toFixed(2)}
-                      </div>
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
+      <CntSectionCard title="Correlação entre ativos" subtitle="Retornos verificados nos mesmos meses. Cada par exige pelo menos 12 observações.">
+        {!report?.rows.some(r => r.scope === 'instrument') ? <p>{status || 'Sem histórico por instrumento.'}</p> :
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs border-separate border-spacing-1">
+            <thead><tr><th className="text-left p-2">Ativo</th>{report.rows.filter(r=>r.scope==='instrument').map(r=><th key={r.key} className="px-3">{r.key}</th>)}</tr></thead>
+            <tbody>{report.rows.filter(r=>r.scope==='instrument').map(r=><tr key={r.key}>
+              <th className="p-2 text-left">{r.key}</th>
+              {report.rows.filter(c=>c.scope==='instrument').map(c=>{
+                const m = report.pairs.find(p=>p.scope==='instrument' && ((p.left===r.key && p.right===c.key)||(p.right===r.key && p.left===c.key)))?.correlation;
+                return <td key={c.key} title={sample(m)} className={'p-2 text-center ' + (metricLabel(m)==='—' ? '' : getCorrCellStyle(m!.value!))}>
+                  {metricLabel(m)}<div className="text-[10px]">n={m?.n ?? 0}</div></td>;
+              })}
+            </tr>)}</tbody>
           </table>
-        </div>
-
-        <div className="mt-3 pt-3 border-t border-[var(--cnt-border-subtle)] flex flex-wrap items-center gap-4 text-[11px] text-[var(--cnt-text-secondary)]">
-          <span className="inline-flex items-center gap-1.5">
-            <span className="w-3 h-3 rounded bg-[var(--cnt-positive)]/25" />
-            Proteção / Descorrelacionado (&lt; 0,10)
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="w-3 h-3 rounded bg-[var(--cnt-primary)]/20" />
-            Moderada (0,40 – 0,69)
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="w-3 h-3 rounded bg-[var(--cnt-warning)]/25" />
-            Alta correlação (≥ 0,70)
-          </span>
-        </div>
+          {report.omittedInstruments>0 && <p>Limite de 20 ativos · {report.omittedInstruments} fora da matriz</p>}
+        </div>}
       </CntSectionCard>
+      {report && <CntSectionCard title="Sensibilidade a juros" subtitle="Choque paralelo de +2 pp. Somente durações modificadas observadas entram na estimativa.">
+        {exposure>0 && <p>Cobertura de duração observada · {(100*covered/exposure).toFixed(1)}%</p>}
+        {!report.rates.length && <p>Sem exposição identificada.</p>}
+        {report.rates.map((r,i)=><p key={i} className="py-2 text-sm">{[r.key,r.indexer??'Indexador ausente',r.maturity??'Vencimento ausente',r.vertex,
+          r.impact200Bp == null ? 'Sem duração observada' : r.duration+' anos · '+(-2*r.duration!).toFixed(2)+'% · '+r.source].filter(Boolean).join(' · ')}</p>)}
+      </CntSectionCard>}
     </div>
   );
 }

@@ -50,16 +50,17 @@ export const CLASS_COLORS: Record<AssetClass, string> = {
   'Previdência / Outros': '#F472B6',
 };
 
+// Same initial draft as PortfolioSnapshot.defaultClassTargets in Flutter.
 export const INITIAL_CLASS_TARGETS: Record<AssetClass, number> = {
-  'Ações BR': 24,
-  FIIs: 19,
+  'Ações BR': 25,
+  FIIs: 25,
   ETFs: 0,
-  BDRs: 0,
-  'Stocks EUA': 24,
-  Cripto: 0,
-  Tesouro: 13,
-  'Renda Fixa': 12,
-  'Previdência / Outros': 8,
+  BDRs: 5,
+  'Stocks EUA': 15,
+  Cripto: 5,
+  Tesouro: 10,
+  'Renda Fixa': 10,
+  'Previdência / Outros': 5,
 };
 
 export const INITIAL_CUSTOM_PRODUCTS: CustomProduct[] = [

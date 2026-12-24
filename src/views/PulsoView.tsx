@@ -1,3 +1,5 @@
+import type {FireGoal} from '../services/fireProjection';
+import {normalizeTargets} from '../services/targetPrecision';
 import React, { useMemo, useRef, useState } from 'react';
 import {
   Area,
@@ -56,6 +58,7 @@ const BENCHMARKS: { key: BenchKey; label: string; color: string }[] = [
 ];
 
 export function PulsoView({
+  fireGoal,
   assets,
   alerts,
   liveQuotes,
@@ -67,11 +70,12 @@ export function PulsoView({
   onOpenAsset,
   onOpenLiveChart,
 }: {
+  fireGoal?: FireGoal;
   assets: Asset[];
   alerts: PriceAlert[];
   liveQuotes: Record<string, LiveQuoteEntry>;
   classTargets: Record<AssetClass, number>;
-  onSaveTargets: (next: Record<AssetClass, number>) => void;
+  onSaveTargets: (next: Record<AssetClass, number>) => Promise<boolean>;
   viewportMode: ViewportMode;
   density: DensityMode;
   onNavigate: (ws: WorkspaceId) => void;
@@ -176,14 +180,14 @@ export function PulsoView({
   }, [assets, contributionInput, draftTargets, totalBalance]);
 
   const draftTargetSum = useMemo(
-    () => Math.round(Object.values(draftTargets).reduce((s, v) => s + v, 0) * 10) / 10,
+    () => Object.values(draftTargets).reduce((s, v) => s + v, 0),
     [draftTargets],
   );
 
   const isTargetsDirty = useMemo(
     () =>
       ASSET_CLASSES.some(
-        (c) => Math.abs((draftTargets[c] || 0) - (classTargets[c] || 0)) > 0.05,
+        (c) => Math.abs((draftTargets[c] || 0) - (classTargets[c] || 0)) >= 0.005,
       ),
     [classTargets, draftTargets],
   );
@@ -221,21 +225,25 @@ export function PulsoView({
       return;
     }
     const next = { ...draftTargets };
-    let running = 0;
-    ASSET_CLASSES.forEach((cls, idx) => {
-      if (idx === ASSET_CLASSES.length - 1) {
-        next[cls] = Math.max(0, Math.round((100 - running) * 10) / 10);
-      } else {
-        const val = Math.round(((draftTargets[cls] / draftTargetSum) * 100) * 10) / 10;
-        next[cls] = val;
-        running += val;
-      }
+    const shares = ASSET_CLASSES.map(cls => {
+      const exact = draftTargets[cls] / draftTargetSum * 10000;
+      return { cls, units: Math.floor(exact), fraction: exact - Math.floor(exact) };
+    });
+    const residual = 10000 - shares.reduce((sum, item) => sum + item.units, 0);
+    shares.sort((a, b) => b.fraction - a.fraction).forEach(({cls, units}, i) => {
+      next[cls] = (units + (i < residual ? 1 : 0)) / 100;
     });
     setDraftTargets(next);
   };
 
-  const handleSaveDraft = () => {
-    onSaveTargets(draftTargets);
+  const [saving,setSaving]=useState(false);
+  const handleSaveDraft = async () => {
+    const next=normalizeTargets(draftTargets);
+    if(!next||saving)return;
+    setSaving(true);
+    const confirmed=await onSaveTargets(next);
+    setSaving(false);
+    if(!confirmed)return;
     setSavedFeedback(true);
     setTimeout(() => setSavedFeedback(false), 2200);
   };
@@ -556,7 +564,7 @@ export function PulsoView({
       />
 
       {/* 5. OPERATIONAL TRIAD: FIRE PROGRESS + UPCOMING DIVIDENDS + ACTIVE ALERTS */}
-      <OperationalTriad assets={assets} alerts={alerts} onNavigate={onNavigate} />
+      <OperationalTriad fireGoal={fireGoal} assets={assets} alerts={alerts} onNavigate={onNavigate} />
 
       {/* 6. DIRECT MANIPULATION ALLOCATION DIAL & LIVE REBALANCER */}
       <div ref={dialRef}>
@@ -573,12 +581,12 @@ export function PulsoView({
                     className="min-h-[38px] px-3 rounded-[9px] border border-[var(--cnt-border-subtle)] text-xs font-medium text-[var(--cnt-text-secondary)] hover:text-[var(--cnt-text-primary)] inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
-                    Resetar
+                    Restaurar metas
                   </button>
                   <button
                     type="button"
                     onClick={handleSaveDraft}
-                    disabled={Math.abs(draftTargetSum - 100) > 0.2}
+                    disabled={saving||!normalizeTargets(draftTargets)}
                     className="min-h-[38px] px-3.5 rounded-[9px] bg-[var(--cnt-primary)] text-white text-xs font-semibold hover:opacity-95 disabled:opacity-40 cursor-pointer"
                   >
                     Salvar metas
@@ -674,15 +682,15 @@ export function PulsoView({
                   Soma das metas:{' '}
                   <strong
                     className={`tnum ${
-                      Math.abs(draftTargetSum - 100) <= 0.2
+                      normalizeTargets(draftTargets)!=null
                         ? 'text-[var(--cnt-positive)]'
                         : 'text-[var(--cnt-warning)]'
                     }`}
                   >
-                    {draftTargetSum.toFixed(0)}%
+                    {draftTargetSum.toFixed(2)}%
                   </strong>
                 </span>
-                {Math.abs(draftTargetSum - 100) > 0.2 && (
+                {!normalizeTargets(draftTargets) && (
                   <button
                     type="button"
                     onClick={handleNormalizeTargets}
@@ -750,8 +758,8 @@ export function PulsoView({
                       <input
                         type="range"
                         min={0}
-                        max={60}
-                        step={1}
+                        max={100}
+                        step={0.01}
                         aria-label={`Meta de alocação para ${item.cls}`}
                         value={item.targetPct}
                         onChange={(e) =>
@@ -762,8 +770,8 @@ export function PulsoView({
                         }
                         className="flex-1 accent-[var(--cnt-primary)] cursor-pointer h-1.5"
                       />
-                      <span className="w-10 text-right text-xs font-semibold tnum text-[var(--cnt-text-primary)]">
-                        {item.targetPct.toFixed(0)}%
+                      <span className="w-16 text-right text-xs font-semibold tnum text-[var(--cnt-text-primary)]">
+                        {item.targetPct.toFixed(2)}%
                       </span>
                     </div>
                   </div>
