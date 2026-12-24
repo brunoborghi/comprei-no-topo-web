@@ -1,3 +1,4 @@
+import type {FireGoal} from './services/fireProjection';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Layers, Plus, RotateCcw, Sparkles } from 'lucide-react';
 import {
@@ -13,7 +14,6 @@ import {
   INITIAL_PRICE_ALERTS,
   MARKET_UNIVERSE,
   MARKET_UNIVERSE_MAP,
-  computeFundamentalChecklist,
   evaluatePriceAlert,
   getEffectivePrice,
 } from './data/marketUniverse';
@@ -35,7 +35,7 @@ import {
   deleteCloudPriceAlert,
   loadCloudPortfolio,
   migrateLocalPortfolioToCloud,
-  saveCloudUserPreferences,
+  saveCloudUserPreferences,saveNotes,
   upsertCloudAsset,
   upsertCloudCorporateEventOverride,
   upsertCloudCustomProduct,
@@ -262,6 +262,8 @@ function CompreiNoTopoApp() {
 
   // Firebase Auth + Firestore Sync State
   const [cloudUser, setCloudUser] = useState<CloudUserInfo | null>(null);
+  const [preferenceStatus, setPreferenceStatus] = useState('Sem gravação nesta sessão');
+  const preferenceWrite = useRef(0);
   const [cloudSyncStatus, setCloudSyncStatus] = useState<'local' | 'syncing' | 'synced' | 'error'>(
     'local',
   );
@@ -293,22 +295,16 @@ function CompreiNoTopoApp() {
   const [customProducts, setCustomProducts] = useState<CustomProduct[]>(() =>
     readStorage<CustomProduct[]>(STORAGE_KEYS.customProducts, INITIAL_CUSTOM_PRODUCTS),
   );
-  const [classTargets, setClassTargets] = useState<Record<AssetClass, number>>(() => {
-    const stored = readStorage<Partial<Record<AssetClass, number>>>(
-      STORAGE_KEYS.targets,
-      INITIAL_CLASS_TARGETS,
-    );
-    return { ...INITIAL_CLASS_TARGETS, ...stored };
-  });
+  const [fireGoal,setFireGoal]=useState<FireGoal>();
+  const [classTargets,setClassTargets]=useState<Record<AssetClass,number>>(INITIAL_CLASS_TARGETS);
+  const [targetRevision,setTargetRevision]=useState(0);
   const [watchlistIds, setWatchlistIds] = useState<string[]>(() =>
     readStorage<string[]>(
       STORAGE_KEYS.watchlist,
       EVENTS_DATA.filter((e) => e.watchlisted).map((e) => e.id),
     ),
   );
-  const [cerradoNotes, setCerradoNotes] = useState<Record<string, number>>(() =>
-    readStorage<Record<string, number>>(STORAGE_KEYS.cerradoNotes, INITIAL_CERRADO_NOTES),
-  );
+  const [cerradoNotes,setCerradoNotes]=useState<Record<string,number>>({});
   const [priceAlerts, setPriceAlerts] = useState<PriceAlert[]>(() =>
     readStorage<PriceAlert[]>(STORAGE_KEYS.priceAlerts, INITIAL_PRICE_ALERTS),
   );
@@ -433,13 +429,6 @@ function CompreiNoTopoApp() {
     }
   }, [customProducts]);
 
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEYS.targets, JSON.stringify(classTargets));
-    } catch {
-      // ignore
-    }
-  }, [classTargets]);
 
   useEffect(() => {
     try {
@@ -473,13 +462,6 @@ function CompreiNoTopoApp() {
     }
   }, [profile]);
 
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEYS.cerradoNotes, JSON.stringify(cerradoNotes));
-    } catch {
-      // ignore
-    }
-  }, [cerradoNotes]);
 
   useEffect(() => {
     try {
@@ -517,10 +499,16 @@ function CompreiNoTopoApp() {
     });
   }, []);
 
+  const previousAccount = useRef(profile.uid);
   // Firebase Auth listener + Server Allowlist Gate + Cloud Portfolio Hydration
   useEffect(() => {
     let active = true;
+    let generation = 0;
     const unsub = onAuthStateChanged(auth, (fbUser) => {
+      ++preferenceWrite.current;
+      setPreferenceStatus('Sem gravação nesta sessão');
+      const id = ++generation; setFireGoal(undefined);setTargetRevision(0);setClassTargets(INITIAL_CLASS_TARGETS);setCerradoNotes({});
+      const valid = () => active && id === generation && auth.currentUser === fbUser;
       if (!fbUser) {
         clearProtectedLogoCache();
         setCloudUser(null);
@@ -539,7 +527,7 @@ function CompreiNoTopoApp() {
 
       void (async () => {
         const access = await verifyBackendAccess();
-        if (!active) return;
+        if (!valid()) return;
 
         if (access.status === 'forbidden') {
           clearProtectedLogoCache();
@@ -566,28 +554,35 @@ function CompreiNoTopoApp() {
         setCloudUser(nextCloudUser);
         setCloudSyncStatus('syncing');
         setCloudError(null);
-        setAuthGateState('authorized');
+
 
         try {
           const snapshot = await loadCloudPortfolio(fbUser.uid);
-          if (!active) return;
-          if (snapshot) {
+          if (!valid()) return;
+          if (!snapshot && previousAccount.current && previousAccount.current !== fbUser.uid) {
+            // A missing profile on the next account is never permission to migrate the previous one.
+            setAssets([]);
+            setTransactions([]);
+            setCustomProducts([]);
+            setPriceAlerts([]);
+            setCorporateEventOverrides([]);
+            setClassTargets(INITIAL_CLASS_TARGETS);
+            setCerradoNotes({});
+            setWatchlistIds([]);
+            setCompareTickers([]);
+            setProfile({ ...DEFAULT_PROFILE, uid: fbUser.uid, email: fbUser.email || '', signedIn: true, syncMode: 'cloud' });
+            setCloudSyncStatus('synced');
+          } else if (snapshot) {
             isHydratingCloudRef.current = true;
-            if (snapshot.assets.length > 0) setAssets(recalculateWeights(snapshot.assets));
-            if (snapshot.transactions.length > 0) setTransactions(snapshot.transactions);
-            if (snapshot.customProducts.length > 0) setCustomProducts(snapshot.customProducts);
-            if (snapshot.priceAlerts.length > 0) setPriceAlerts(snapshot.priceAlerts);
-            if (snapshot.corporateEventOverrides && snapshot.corporateEventOverrides.length > 0) {
-              setCorporateEventOverrides(snapshot.corporateEventOverrides);
-            }
-            if (snapshot.profile.classTargets) {
-              setClassTargets({ ...INITIAL_CLASS_TARGETS, ...snapshot.profile.classTargets });
-            }
-            if (snapshot.profile.cerradoNotes) setCerradoNotes(snapshot.profile.cerradoNotes);
-            if (snapshot.profile.watchlistIds) setWatchlistIds(snapshot.profile.watchlistIds);
-            if (snapshot.profile.compareTickers && snapshot.profile.compareTickers.length > 0) {
-              setCompareTickers(snapshot.profile.compareTickers);
-            }
+            setAssets(recalculateWeights(snapshot.assets));
+            setTransactions(snapshot.transactions);
+            setCustomProducts(snapshot.customProducts);
+            setPriceAlerts(snapshot.priceAlerts);
+            setCorporateEventOverrides(snapshot.corporateEventOverrides ?? []);
+            setFireGoal(snapshot.profile.fireTarget);setTargetRevision(snapshot.profile.targetRevision??0);setClassTargets({ ...INITIAL_CLASS_TARGETS, ...snapshot.profile.classTargets });
+            setCerradoNotes(snapshot.profile.cerradoNotes ?? {});
+            setWatchlistIds(snapshot.profile.watchlistIds ?? []);
+            setCompareTickers(snapshot.profile.compareTickers ?? []);
             setTheme(snapshot.profile.theme);
             setDensity(snapshot.profile.density);
             setStartMasked(snapshot.profile.startMasked);
@@ -629,6 +624,7 @@ function CompreiNoTopoApp() {
               priceAlerts: cur.priceAlerts,
               corporateEventOverrides: cur.corporateEventOverrides,
             });
+            if (!valid()) return;
             setProfile({
               name: displayName,
               email,
@@ -641,7 +637,16 @@ function CompreiNoTopoApp() {
             setCloudSyncStatus('synced');
             showToast('Carteira migrada e sincronizada no Firebase Firestore.');
           }
+          if (valid()) {
+            previousAccount.current = fbUser.uid;
+            setAuthGateState('authorized');
+          }
         } catch (err) {
+          if (!valid()) return;
+          // Keep local state intact and private when identity hydration fails.
+          setCloudUser(null);
+          setAuthGateError('Não foi possível confirmar a carteira. Tente entrar novamente.');
+          setAuthGateState('unauthenticated');
           setCloudSyncStatus('error');
           setCloudError(formatReadableError(err));
         }
@@ -654,40 +659,30 @@ function CompreiNoTopoApp() {
     };
   }, [showToast]);
 
-  // Background preference sync when user updates profile/theme/density/targets while signed in
+  // Background preference sync when user updates profile/theme/density while signed in
   const syncPreferencesToCloud = useCallback(
     (overrides?: Partial<{
       theme: ThemeMode;
       density: DensityMode;
       startMasked: boolean;
-      classTargets: Record<AssetClass, number>;
-      cerradoNotes: Record<string, number>;
       compareTickers: string[];
       profile: LocalUserProfile;
     }>) => {
       if (!cloudUser || isHydratingCloudRef.current) return;
       const cur = latestStateRef.current;
       const prof = overrides?.profile || cur.profile;
-      setCloudSyncStatus('syncing');
+      if(auth.currentUser?.uid !== cloudUser.uid) return;
+      const write = ++preferenceWrite.current;
+      setPreferenceStatus('Salvando…');
       void saveCloudUserPreferences(cloudUser.uid, {
-        displayName: prof.name,
-        email: cloudUser.email || prof.email,
-        initials: prof.initials,
-        theme: overrides?.theme ?? cur.theme,
-        density: overrides?.density ?? cur.density,
-        startMasked: overrides?.startMasked ?? cur.startMasked,
-        classTargets: overrides?.classTargets ?? cur.classTargets,
-        cerradoNotes: overrides?.cerradoNotes ?? cur.cerradoNotes,
-        watchlistIds: cur.watchlistIds,
-        compareTickers: overrides?.compareTickers ?? cur.compareTickers,
+        ...(overrides?.profile?{displayName:prof.name,email:cloudUser.email||prof.email,initials:prof.initials}:{}),
+        theme:overrides?.theme,density:overrides?.density,startMasked:overrides?.startMasked,compareTickers:overrides?.compareTickers,
       })
         .then(() => {
-          setCloudSyncStatus('synced');
-          setCloudError(null);
+          if(write === preferenceWrite.current) setPreferenceStatus('Salvas às ' + new Date().toLocaleTimeString('pt-BR'));
         })
         .catch((err) => {
-          setCloudSyncStatus('error');
-          setCloudError(formatReadableError(err));
+          if(write === preferenceWrite.current) setPreferenceStatus('Falha ao salvar · ' + formatReadableError(err));
         });
     },
     [cloudUser],
@@ -777,7 +772,7 @@ function CompreiNoTopoApp() {
       });
       setLoadingProfileTicker(ticker);
       try {
-        const res = await apiFetch(`/api/market/profile/${encodeURIComponent(ticker)}`);
+        const res = await apiFetch('https://comprei-no-topo-api-dotnet10-213953763714.us-west2.run.app' + `/api/market/profile/${encodeURIComponent(ticker)}`);
         if (!res.ok) {
           setFailedProfileTickers((prev) => ({ ...prev, [ticker]: true }));
           return null;
@@ -922,7 +917,7 @@ function CompreiNoTopoApp() {
         const incoming: Record<string, LiveQuoteEntry> = {};
         for (let i = 0; i < allTickers.length; i += 30) {
           const chunk = allTickers.slice(i, i + 30);
-          const res = await apiFetch(`/api/market/quotes?tickers=${encodeURIComponent(chunk.join(','))}`);
+          const res = await apiFetch('https://comprei-no-topo-api-dotnet10-213953763714.us-west2.run.app' + `/api/market/quotes?tickers=${encodeURIComponent(chunk.join(','))}`);
           if (!res.ok) continue;
           const json = (await res.json()) as {
             quotes?: Record<string, LiveQuoteEntry>;
@@ -935,13 +930,14 @@ function CompreiNoTopoApp() {
         const count = Object.keys(incoming).length;
 
         if (count > 0) {
-          const liveUsdBrl = incoming['USDBRL=X']?.price;
+          const fxQuote = incoming['USDBRL=X'];
+          const liveUsdBrl = fxQuote?.clock?.operational ? fxQuote.price : undefined;
           setLiveQuotes((prev) => ({ ...prev, ...incoming }));
           setAssets((prev) => {
             const updated = prev.map((a) => {
               if (a.customProductId || a.assetClass === 'Previdência / Outros') return a;
               const live = incoming[a.ticker.toUpperCase()];
-              if (!live || live.price <= 0) return a;
+              if (!live?.clock?.operational || live.price <= 0) return a;
               const fx = a.currency === 'USD' && liveUsdBrl && liveUsdBrl > 1 ? liveUsdBrl : a.fxRate;
               const newBalance = Number((a.quantity * live.price * fx).toFixed(2));
               const newChangePct =
@@ -960,7 +956,7 @@ function CompreiNoTopoApp() {
             return recalculateWeights(updated);
           });
           if (!silent) {
-            showToast(`${count} cotações sincronizadas ao vivo com o mercado.`);
+            showToast(`${count} cotações consultadas no mercado.`);
           }
         } else if (!silent) {
           showToast('Cotações externas indisponíveis no momento. Exibindo base fundamentalista local.');
@@ -1386,16 +1382,6 @@ function CompreiNoTopoApp() {
               };
               syncedAsset = newAsset;
 
-              const scoreNote = Math.max(
-                1,
-                Math.min(10, Math.round(computeFundamentalChecklist(sec, eff.price).score / 10)),
-              );
-              setCerradoNotes((prevNotes) =>
-                prevNotes[sec.ticker] !== undefined
-                  ? prevNotes
-                  : { ...prevNotes, [sec.ticker]: scoreNote },
-              );
-
               return recalculateWeights([...prev, newAsset]);
             }
 
@@ -1519,7 +1505,7 @@ function CompreiNoTopoApp() {
       setPriceAlerts(undoSnapshotRef.current.priceAlerts);
     }
     if (undoSnapshotRef.current.classTargets) {
-      setClassTargets(undoSnapshotRef.current.classTargets);
+      if (!auth.currentUser) setClassTargets(undoSnapshotRef.current.classTargets);
     }
     undoSnapshotRef.current = null;
     setToast(null);
@@ -1740,8 +1726,7 @@ function CompreiNoTopoApp() {
         setTransactions(nextTransactions);
         setCustomProducts(nextCustomProducts);
         setPriceAlerts(nextAlerts);
-        setClassTargets(nextTargets);
-        setCerradoNotes(nextCerrado);
+        if (!auth.currentUser) { setClassTargets(nextTargets); setCerradoNotes(nextCerrado); }
         setCompareTickers(nextCompare);
         setWatchlistIds(nextWatchlist);
         setIsEmptyMode(false);
@@ -2222,11 +2207,12 @@ function CompreiNoTopoApp() {
   );
 
   const handleRestoreDemo = useCallback(() => {
+    if (auth.currentUser) return;
     setAssets(SYNTHETIC_ASSETS);
     setTransactions(INITIAL_TRANSACTIONS);
     setCustomProducts(INITIAL_CUSTOM_PRODUCTS);
     setClassTargets(INITIAL_CLASS_TARGETS);
-    setCerradoNotes(INITIAL_CERRADO_NOTES);
+    setCerradoNotes({});
     setPriceAlerts(INITIAL_PRICE_ALERTS);
     setCompareTickers(DEFAULT_COMPARE);
     setWatchlistIds(EVENTS_DATA.filter((e) => e.watchlisted).map((e) => e.id));
@@ -2319,15 +2305,23 @@ function CompreiNoTopoApp() {
         ) : (
           <>
             {activeWorkspace === 'visao-geral' && (
-              <PulsoView
+              <PulsoView fireGoal={fireGoal}
                 assets={assets}
                 alerts={priceAlerts}
                 liveQuotes={liveQuotes}
                 classTargets={classTargets}
-                onSaveTargets={(next) => {
-                  setClassTargets(next);
-                  syncPreferencesToCloud({ classTargets: next });
-                  showToast('Metas de alocação salvas.');
+                onSaveTargets={async(next)=>{
+                  const owner=auth.currentUser;
+                  if(!owner||owner.uid!==cloudUser?.uid)return false;
+                  try{
+                    const response=await apiFetch('https://comprei-no-topo-api-dotnet10-213953763714.us-west2.run.app'+'/api/v1/portfolio/targets',{
+                      method:'PUT',headers:{'Content-Type':'application/json','If-Match':'"'+targetRevision+'"'},body:JSON.stringify({classTargets:next})});
+                    const data=await response.json();
+                    if(auth.currentUser!==owner)return false;
+                    if(!response.ok||!data.updated||data.targetRevision!==targetRevision+1||!data.classTargets)throw new Error(data.error||'Atualize a carteira para conferir as metas.');
+                    setClassTargets(data.classTargets);setTargetRevision(data.targetRevision);
+                    showToast('Metas de alocação salvas.');return true;
+                  }catch(err){if(auth.currentUser===owner)showToast(formatReadableError(err));return false;}
                 }}
                 viewportMode={effectiveViewportMode}
                 density={density}
@@ -2339,6 +2333,7 @@ function CompreiNoTopoApp() {
 
             {activeWorkspace === 'ativos' && (
               <AtivosView
+                key={cloudUser?.uid ?? "guest"}
                 assets={assets}
                 transactions={transactions}
                 liveQuotes={liveQuotes}
@@ -2362,7 +2357,7 @@ function CompreiNoTopoApp() {
             )}
 
             {activeWorkspace === 'proventos' && (
-              <FluxoRendaView
+              <FluxoRendaView fireGoal={fireGoal}
                 transactions={transactions}
                 assets={assets}
                 corporateEventsByTicker={corporateEventsByTicker}
@@ -2384,10 +2379,16 @@ function CompreiNoTopoApp() {
                 assets={assets}
                 liveQuotes={liveQuotes}
                 cerradoNotes={cerradoNotes}
-                onSaveCerradoNotes={(next) => {
-                  setCerradoNotes(next);
-                  syncPreferencesToCloud({ cerradoNotes: next });
-                  showToast('Notas do Diagrama do Cerrado salvas.');
+                onSaveCerradoNotes={async(next)=>{
+                  const owner=auth.currentUser;
+                  if(!owner||owner.uid!==cloudUser?.uid)return false;
+                  try{
+                    const symbols = assets.map(asset => asset.ticker.trim().toUpperCase());
+                    if (new Set(symbols).size !== symbols.length) throw new Error('Identifique os ativos com ticker duplicado antes de salvar.');
+                    const saved=await saveNotes(owner.uid,cerradoNotes,next);
+                    if(auth.currentUser!==owner)return false;
+                    setCerradoNotes(saved);showToast('Notas do Diagrama do Cerrado salvas.');return true;
+                  }catch(err){if(auth.currentUser===owner)showToast(formatReadableError(err));return false;}
                 }}
                 onOpenSecurity={handleOpenSecurity}
                 onOpenComposer={handleOpenComposer}
@@ -2409,6 +2410,7 @@ function CompreiNoTopoApp() {
 
             {activeWorkspace === 'noticias' && (
               <NoticiasFocusView
+                key={cloudUser?.uid ?? "guest"}
                 assets={assets}
                 viewportMode={effectiveViewportMode}
                 density={density}
@@ -2447,7 +2449,7 @@ function CompreiNoTopoApp() {
             )}
 
             {activeWorkspace === 'fire' && (
-              <FireSimulatorView
+              <FireSimulatorView key={cloudUser?.uid} goal={fireGoal}
                 assets={assets}
                 liveQuotes={liveQuotes}
                 viewportMode={effectiveViewportMode}
@@ -2457,13 +2459,7 @@ function CompreiNoTopoApp() {
             )}
 
             {activeWorkspace === 'ir' && (
-              <TaxIrView
-                transactions={transactions}
-                assets={assets}
-                onOpenComposer={handleOpenComposer}
-                viewportMode={effectiveViewportMode}
-                density={density}
-              />
+              <TaxIrView key={cloudUser?.uid} masked={isMasked} />
             )}
           </>
         )}
@@ -2566,6 +2562,8 @@ function CompreiNoTopoApp() {
         onRestoreDemo={handleRestoreDemo}
         cloudUser={cloudUser}
         cloudSyncStatus={cloudSyncStatus}
+        preferenceStatus={preferenceStatus}
+        targetRevision={targetRevision}
         cloudError={cloudError}
         onSignInGoogle={handleSignInGoogle}
         onSignOutGoogle={handleSignOutGoogle}
@@ -2578,6 +2576,7 @@ function CompreiNoTopoApp() {
 
       {/* Central de Importação Inteligente com IA (XLSX/CSV/JSON) e Exportação Multi-Formato */}
       <ImportExportModal
+        key={cloudUser?.uid ?? "guest"}
         open={importExportModal.open}
         initialTab={importExportModal.tab}
         onClose={() => setImportExportModal((prev) => ({ ...prev, open: false }))}

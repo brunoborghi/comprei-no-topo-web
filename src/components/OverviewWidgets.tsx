@@ -1,3 +1,4 @@
+import type {FireGoal} from '../services/fireProjection';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
@@ -188,17 +189,7 @@ export function PortfolioHealthRiskCard({
   assets: Asset[];
   onNavigate: (ws: WorkspaceId) => void;
 }) {
-  const risk = useMemo(() => {
-    const base = computePortfolioRiskMetrics(assets);
-    const total = Math.max(1, assets.reduce((s, a) => s + a.balanceBrl, 0));
-    const hhi = assets.reduce((s, a) => {
-      const pct = (a.balanceBrl / total) * 100;
-      return s + pct * pct;
-    }, 0);
-    const monthlyVolPct = base.annualVolatilityPct / Math.sqrt(12);
-    const var95MonthlyPct = Number((1.645 * monthlyVolPct).toFixed(1));
-    return { ...base, hhi, var95MonthlyPct };
-  }, [assets]);
+  const risk = useMemo(() => computePortfolioRiskMetrics(assets), [assets]);
 
   const topInfo = useMemo(() => {
     const total = assets.reduce((s, a) => s + a.balanceBrl, 0);
@@ -218,7 +209,7 @@ export function PortfolioHealthRiskCard({
   return (
     <CntSectionCard
       title="Saúde e Risco da Carteira"
-      subtitle="Indicadores quantitativos de volatilidade, retorno ajustado ao risco e diversificação."
+      subtitle="Concentração atual por posição. Consulte os retornos mensais em Risco."
       action={
         <button
           type="button"
@@ -232,38 +223,12 @@ export function PortfolioHealthRiskCard({
       className="h-full flex flex-col justify-between"
     >
       <div className="grid grid-cols-2 gap-3">
-        <div className="rounded-[12px] bg-[var(--cnt-elevated)]/45 border border-[var(--cnt-border-subtle)] p-3">
-          <div className="text-[11px] text-[var(--cnt-text-secondary)]">Volatilidade anual</div>
-          <div className="text-lg font-semibold tnum text-[var(--cnt-text-primary)] mt-1">
-            {risk.annualVolatilityPct.toFixed(1)}%
-          </div>
-          <div className="text-[11px] text-[var(--cnt-text-secondary)] mt-0.5">
-            Abaixo do IBOV (18,2%)
-          </div>
+        <div className="rounded-[12px] bg-[var(--cnt-elevated)]/45 p-3">
+          <div className="text-xs">Posições efetivas</div>
+          <strong>{risk.effectivePositions?.toFixed(1) ?? '—'}</strong>
         </div>
-
-        <div className="rounded-[12px] bg-[var(--cnt-elevated)]/45 border border-[var(--cnt-border-subtle)] p-3">
-          <div className="text-[11px] text-[var(--cnt-text-secondary)]">Índice de Sharpe</div>
-          <div className="text-lg font-semibold tnum text-[var(--cnt-positive)] mt-1">
-            {risk.sharpeRatio.toFixed(2)}
-          </div>
-          <div className="text-[11px] text-[var(--cnt-text-secondary)] mt-0.5">
-            Retorno eficiente p/ risco
-          </div>
-        </div>
-
-        <div className="rounded-[12px] bg-[var(--cnt-elevated)]/45 border border-[var(--cnt-border-subtle)] p-3">
-          <div className="text-[11px] text-[var(--cnt-text-secondary)]">Beta vs IBOV</div>
-          <div className="text-lg font-semibold tnum text-[var(--cnt-text-primary)] mt-1">
-            {risk.portfolioBeta.toFixed(2)}
-          </div>
-          <div className="text-[11px] text-[var(--cnt-text-secondary)] mt-0.5">
-            Carteira defensiva
-          </div>
-        </div>
-
-        <div className="rounded-[12px] bg-[var(--cnt-elevated)]/45 border border-[var(--cnt-border-subtle)] p-3">
-          <div className="text-[11px] text-[var(--cnt-text-secondary)]">Índice HHI</div>
+        <div className="rounded-[12px] bg-[var(--cnt-elevated)]/45 p-3">
+          <div className="text-xs">Índice HHI</div>
           <div className="text-lg font-semibold tnum text-[var(--cnt-text-primary)] mt-1">
             {Math.round(risk.hhi)}
           </div>
@@ -274,12 +239,7 @@ export function PortfolioHealthRiskCard({
       </div>
 
       <div className="mt-4 pt-3.5 border-t border-[var(--cnt-border-subtle)] space-y-2 text-xs">
-        <div className="flex items-center justify-between">
-          <span className="text-[var(--cnt-text-secondary)]">VaR Mensal (95%)</span>
-          <span className="tnum font-semibold text-[var(--cnt-warning)]">
-            -{risk.var95MonthlyPct.toFixed(1)}%
-          </span>
-        </div>
+
         {topInfo.topAsset && (
           <div className="flex items-center justify-between">
             <span className="text-[var(--cnt-text-secondary)]">Maior posição individual</span>
@@ -535,7 +495,7 @@ export function MarketIndicesAndNewsRow({
     const load = async () => {
       try {
         const syms = OVERVIEW_INDICES.map((i) => i.symbol).join(',');
-        const qRes = await apiFetch(`/api/market/quotes?tickers=${encodeURIComponent(syms)}`);
+        const qRes = await apiFetch('https://comprei-no-topo-api-dotnet10-213953763714.us-west2.run.app' + `/api/market/quotes?tickers=${encodeURIComponent(syms)}`);
         if (qRes.ok && active) {
           const qJson = (await qRes.json()) as { quotes?: Record<string, LiveQuoteEntry> };
           if (qJson.quotes) setIndices(qJson.quotes);
@@ -550,7 +510,8 @@ export function MarketIndicesAndNewsRow({
           .slice(0, 6)
           .map((a) => a.ticker)
           .join(',');
-        const nRes = await apiFetch(`/api/market/news?tickers=${encodeURIComponent(tickers)}`);
+        setHeadlines([]);
+        const nRes = await apiFetch('https://comprei-no-topo-api-dotnet10-213953763714.us-west2.run.app' + `/api/market/news?tickers=${encodeURIComponent(tickers)}`);
         if (nRes.ok && active) {
           const nJson = (await nRes.json()) as { items?: MarketNewsItem[] };
           if (nJson.items && nJson.items.length > 0) {
@@ -671,7 +632,7 @@ export function MarketIndicesAndNewsRow({
             ? headlines.map((item) => (
                 <a
                   key={item.id}
-                  href={item.link}
+                  href={item.link || undefined}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="block py-2.5 first:pt-0 last:pb-0 group"
@@ -727,10 +688,12 @@ export function MarketIndicesAndNewsRow({
 }
 
 export function OperationalTriad({
+  fireGoal,
   assets,
   alerts,
   onNavigate,
 }: {
+  fireGoal?: FireGoal;
   assets: Asset[];
   alerts: PriceAlert[];
   onNavigate: (ws: WorkspaceId) => void;
@@ -744,7 +707,7 @@ export function OperationalTriad({
     [],
   );
 
-  const fireTargetCapital = (10000 * 12) / 0.072;
+  const fireTargetCapital = (fireGoal?.monthlyIncomeBrl ?? 8000) * 1200 / (fireGoal?.swrPct ?? 4);
   const fireProgressPct = Math.min(100, (totalBalance / fireTargetCapital) * 100);
   const activeAlerts = alerts.filter((a) => a.active);
 
@@ -766,7 +729,7 @@ export function OperationalTriad({
           <span className="text-lg font-semibold tnum text-[var(--cnt-text-primary)]">
             {fireProgressPct.toFixed(1)}% da meta
           </span>
-          <span className="text-[11px] text-[var(--cnt-text-secondary)]">R$ 10k/mês</span>
+          <span className="text-[11px] text-[var(--cnt-text-secondary)]">{fireGoal?'Meta da carteira · revisão '+fireGoal.revision:'Padrão · R$ 8 mil/mês · retirada de 4% a.a.'}</span>
         </div>
         <div className="h-1.5 rounded-full bg-[var(--cnt-elevated)] overflow-hidden">
           <div

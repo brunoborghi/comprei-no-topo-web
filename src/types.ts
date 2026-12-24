@@ -195,8 +195,11 @@ export interface MarketNewsItem {
   id: string;
   title: string;
   publisher: string;
-  link: string;
-  publishedAt: string;
+  link: string|null;
+  canonicalUrl?:string|null;
+  language?:string|null;
+  collectedAt?:string;
+  publishedAt: string|null;
   category: 'Carteira' | 'Brasil / B3' | 'Global / EUA' | 'FIIs' | 'Macro';
   relatedTickers: string[];
   summary?: string;
@@ -305,8 +308,8 @@ export interface MarketSecurity {
   annualDps5y: number[];
   dre5y: DreYearEntry[];
   fiiMetrics?: FiiMetrics;
-  beta: number;
-  annualVolatilityPct: number;
+  beta: number | null;
+  annualVolatilityPct: number | null;
   correlationGroup:
     | 'bancos'
     | 'industria'
@@ -319,7 +322,17 @@ export interface MarketSecurity {
     | 'rf_br';
 }
 
+export interface MarketClock {
+  tradedAt: string | null;
+  timeZone: string | null;
+  session: string;
+  source: string;
+  collectedAt: string;
+  previousClose: number | null;
+  operational: boolean;
+}
 export interface LiveQuoteEntry {
+  clock?: MarketClock;
   ticker: string;
   price: number;
   changePct: number | null;
@@ -405,6 +418,8 @@ export interface CandleBar {
 }
 
 export interface CandleResponsePayload {
+  clock?: MarketClock;
+  seriesChangePct?: number | null;
   symbol: string;
   resolvedSymbol: string;
   name: string;
@@ -423,6 +438,13 @@ export interface CandleResponsePayload {
 }
 
 export interface MarketSearchItem {
+  source?: string;
+  trace?: {
+    identity: {status:string; match?: {id:string}|null; candidates:{id:string}[]};
+    currency:string; source:string; collectedAt:string; revision:string;
+    fields:Record<string,{value:number|null; unit:string; nature:string; asOf?:string|null;
+      validUntil?:string|null; coverage:string}>;
+  };
   symbol: string;
   displayTicker: string;
   name: string;
@@ -492,6 +514,7 @@ export interface DynamicAssetProfile {
     lpa: number | null;
     vpa: number | null;
     valorMercadoBi: number | null;
+    sessionVolumeUnits?: number | null;
     liquidezMediaM: number | null;
     roePct: number | null;
     dividendYieldPct: number | null;

@@ -5,10 +5,9 @@ import type {
   LiveQuoteEntry,
   MarketSecurity,
   PriceAlert,
-  Transaction,
   ValuationResult,
 } from '../types';
-import { PERFORMANCE_SERIES } from './syntheticData';
+
 
 /* ============================================================================
  * 1. Rich 22-Asset Market Universe (Carteira + Descoberta B3, FIIs & EUA)
@@ -1312,15 +1311,15 @@ export function computeFundamentalChecklist(
         id: 'rf-vol',
         label: 'Baixa volatilidade anual',
         rule: 'Volatilidade ≤ 10%',
-        actualLabel: `${sec.annualVolatilityPct.toFixed(1)}%`,
-        status: sec.annualVolatilityPct <= 10 ? 'pass' : 'fail',
+        actualLabel: sec.annualVolatilityPct == null ? 'N/D' : `${sec.annualVolatilityPct.toFixed(1)}%`,
+        status: sec.annualVolatilityPct == null ? 'nd' : sec.annualVolatilityPct <= 10 ? 'pass' : 'fail',
         weight: 50,
       },
     );
   } else {
     // Ações BR & Stocks EUA
     const profitable5y =
-      sec.dre5y.length > 0 ? sec.dre5y.every((d) => d.netIncomeBn > 0) : null;
+      sec.dre5y.length === 5 && sec.dre5y.every((d,i,rows)=>i===0 || d.year===rows[i-1].year+1) ? sec.dre5y.every((d) => d.netIncomeBn > 0) : null;
     items.push(
       {
         id: 'eq-roe',
@@ -1398,12 +1397,15 @@ export function computeFundamentalChecklist(
     );
   }
 
+  if (MARKET_UNIVERSE_MAP[sec.ticker] === sec) {
+    for (const item of items) {item.status = 'nd';item.actualLabel='Referência · sem observação'}
+  }
   const evaluated = items.filter((i) => i.status !== 'nd');
   const maxWeight = evaluated.reduce((s, i) => s + i.weight, 0);
   const earnedWeight = evaluated
     .filter((i) => i.status === 'pass')
     .reduce((s, i) => s + i.weight, 0);
-  const score = maxWeight > 0 ? Math.round((earnedWeight / maxWeight) * 100) : 75;
+  const score = maxWeight > 0 ? Math.round((earnedWeight / maxWeight) * 100) : 0;
   const passedCount = evaluated.filter((i) => i.status === 'pass').length;
 
   const label: ChecklistResult['label'] =
@@ -1515,101 +1517,10 @@ export function evaluatePriceAlert(
 /* ============================================================================
  * 5. Quantitative Portfolio Risk, Drawdown & Correlation Engine
  * ============================================================================ */
-const GROUP_CORRELATION: Record<string, Record<string, number>> = {
-  bancos: { bancos: 0.82, industria: 0.56, commodities: 0.44, utilities: 0.52, fii_tijolo: 0.42, fii_papel: 0.28, us_tech: 0.14, us_broad: 0.22, rf_br: -0.18 },
-  industria: { bancos: 0.56, industria: 0.78, commodities: 0.36, utilities: 0.41, fii_tijolo: 0.34, fii_papel: 0.22, us_tech: 0.38, us_broad: 0.44, rf_br: -0.12 },
-  commodities: { bancos: 0.44, industria: 0.36, commodities: 0.76, utilities: 0.28, fii_tijolo: 0.21, fii_papel: 0.15, us_tech: 0.18, us_broad: 0.31, rf_br: -0.09 },
-  utilities: { bancos: 0.52, industria: 0.41, commodities: 0.28, utilities: 0.8, fii_tijolo: 0.55, fii_papel: 0.34, us_tech: 0.08, us_broad: 0.14, rf_br: 0.15 },
-  fii_tijolo: { bancos: 0.42, industria: 0.34, commodities: 0.21, utilities: 0.55, fii_tijolo: 0.79, fii_papel: 0.52, us_tech: 0.06, us_broad: 0.12, rf_br: 0.24 },
-  fii_papel: { bancos: 0.28, industria: 0.22, commodities: 0.15, utilities: 0.34, fii_tijolo: 0.52, fii_papel: 0.74, us_tech: 0.02, us_broad: 0.08, rf_br: 0.46 },
-  us_tech: { bancos: 0.14, industria: 0.38, commodities: 0.18, utilities: 0.08, fii_tijolo: 0.06, fii_papel: 0.02, us_tech: 0.86, us_broad: 0.84, rf_br: -0.22 },
-  us_broad: { bancos: 0.22, industria: 0.44, commodities: 0.31, utilities: 0.14, fii_tijolo: 0.12, fii_papel: 0.08, us_tech: 0.84, us_broad: 0.9, rf_br: -0.19 },
-  rf_br: { bancos: -0.18, industria: -0.12, commodities: -0.09, utilities: 0.15, fii_tijolo: 0.24, fii_papel: 0.46, us_tech: -0.22, us_broad: -0.19, rf_br: 0.72 },
-};
-
-export function getPairCorrelation(a: MarketSecurity, b: MarketSecurity): number {
-  if (a.ticker === b.ticker) return 1.0;
-  return GROUP_CORRELATION[a.correlationGroup]?.[b.correlationGroup] ?? 0.25;
-}
-
 export function computePortfolioRiskMetrics(assets: Asset[]) {
-  const total = Math.max(1, assets.reduce((s, a) => s + a.balanceBrl, 0));
-  const weights = assets.map((a) => a.balanceBrl / total);
-  const secs = assets.map((a) => MARKET_UNIVERSE_MAP[a.ticker]);
-
-  // Weighted Beta vs IBOV
-  const portfolioBeta = assets.reduce((sum, _, idx) => {
-    const beta = secs[idx]?.beta ?? 0.7;
-    return sum + weights[idx] * beta;
-  }, 0);
-
-  // Portfolio Variance using pairwise correlations
-  let variance = 0;
-  for (let i = 0; i < assets.length; i++) {
-    for (let j = 0; j < assets.length; j++) {
-      const volI = (secs[i]?.annualVolatilityPct ?? 16) / 100;
-      const volJ = (secs[j]?.annualVolatilityPct ?? 16) / 100;
-      const corr =
-        secs[i] && secs[j] ? getPairCorrelation(secs[i], secs[j]) : i === j ? 1 : 0.3;
-      variance += weights[i] * weights[j] * volI * volJ * corr;
-    }
-  }
-  const annualVolatilityPct = Math.sqrt(Math.max(0.0001, variance)) * 100;
-
-  // Portfolio 12M return from PERFORMANCE_SERIES
-  const firstIdx = PERFORMANCE_SERIES[0].personalIdx;
-  const lastIdx = PERFORMANCE_SERIES[PERFORMANCE_SERIES.length - 1].personalIdx;
-  const annualReturnPct = ((lastIdx / firstIdx) - 1) * 100;
-  const riskFreePct = 11.75; // Selic
-  const sharpeRatio = annualVolatilityPct > 0 ? (annualReturnPct - riskFreePct) / annualVolatilityPct : 0;
-
-  // Drawdown curve from PERFORMANCE_SERIES
-  let peak = PERFORMANCE_SERIES[0].personalIdx;
-  let maxDrawdownPct = 0;
-  const drawdownSeries = PERFORMANCE_SERIES.map((pt) => {
-    if (pt.personalIdx > peak) peak = pt.personalIdx;
-    const dd = ((pt.personalIdx - peak) / peak) * 100;
-    if (dd < maxDrawdownPct) maxDrawdownPct = dd;
-    return { month: pt.month, drawdownPct: Number(dd.toFixed(2)) };
-  });
-
-  // Correlation matrix for portfolio assets
-  const correlationMatrix = assets.map((rowAsset, i) => ({
-    ticker: rowAsset.ticker,
-    values: assets.map((colAsset, j) => ({
-      ticker: colAsset.ticker,
-      corr:
-        secs[i] && secs[j]
-          ? getPairCorrelation(secs[i], secs[j])
-          : i === j
-            ? 1
-            : 0.25,
-    })),
-  }));
-
-  // Diversification score (0–100) from average off-diagonal correlation
-  let offDiagSum = 0;
-  let offDiagCount = 0;
-  for (let i = 0; i < assets.length; i++) {
-    for (let j = i + 1; j < assets.length; j++) {
-      const c = secs[i] && secs[j] ? getPairCorrelation(secs[i], secs[j]) : 0.3;
-      offDiagSum += c;
-      offDiagCount++;
-    }
-  }
-  const avgCorr = offDiagCount > 0 ? offDiagSum / offDiagCount : 0.5;
-  const diversificationScore = Math.max(0, Math.min(100, Math.round((1 - avgCorr) * 105)));
-
-  return {
-    annualReturnPct: Number(annualReturnPct.toFixed(2)),
-    annualVolatilityPct: Number(annualVolatilityPct.toFixed(2)),
-    sharpeRatio: Number(sharpeRatio.toFixed(2)),
-    portfolioBeta: Number(portfolioBeta.toFixed(2)),
-    maxDrawdownPct: Number(maxDrawdownPct.toFixed(2)),
-    diversificationScore,
-    drawdownSeries,
-    correlationMatrix,
-  };
+  const total = assets.reduce((sum, a) => sum + Math.max(0, a.balanceBrl), 0);
+  const hhi = total ? assets.reduce((sum, a) => sum + (100 * Math.max(0, a.balanceBrl) / total) ** 2, 0) : 0;
+  return { hhi, effectivePositions: hhi > 0 ? 10000 / hhi : null };
 }
 
 /* ============================================================================
@@ -1654,179 +1565,4 @@ export function computeCerradoAllocation(
       };
     })
     .sort((a, b) => b.buyBrl - a.buyBrl);
-}
-
-/* ============================================================================
- * 7. Brazilian Income Tax Engine (IRPF — Isenção 20k, FIIs 20%, Exterior 15%)
- * ============================================================================ */
-export interface MonthlyTaxRow {
-  monthKey: string; // YYYY-MM
-  monthLabel: string;
-  acoesSalesBrl: number;
-  acoesProfitBrl: number;
-  acoesExempt: boolean;
-  acoesTaxBrl: number;
-  fiiSalesBrl: number;
-  fiiProfitBrl: number;
-  fiiTaxBrl: number;
-  usSalesBrl: number;
-  usProfitBrl: number;
-  usTaxBrl: number;
-  totalDarfBrl: number;
-  darfDueDate: string;
-}
-
-export function computeBrazilianTaxReport(
-  transactions: Transaction[],
-  assets: Asset[],
-  accumulatedLossAcoes = 0,
-  accumulatedLossFiis = 0,
-) {
-  const assetByTicker = Object.fromEntries(assets.map((a) => [a.ticker, a]));
-
-  // Collect sales grouped by YYYY-MM
-  const byMonth = new Map<string, Transaction[]>();
-  for (const tx of transactions) {
-    if (tx.type !== 'Venda') continue;
-    const monthKey = tx.date.slice(0, 7);
-    const list = byMonth.get(monthKey) || [];
-    list.push(tx);
-    byMonth.set(monthKey, list);
-  }
-
-  // Always include current month 2026-12 so user sees the 20k exemption meter live
-  if (!byMonth.has('2026-12')) {
-    byMonth.set('2026-12', []);
-  }
-
-  const monthNames = [
-    'Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun',
-    'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez',
-  ];
-
-  let lossPoolAcoes = Math.max(0, accumulatedLossAcoes);
-  let lossPoolFiis = Math.max(0, accumulatedLossFiis);
-
-  const sortedKeys = Array.from(byMonth.keys()).sort();
-  const monthlyRows: MonthlyTaxRow[] = sortedKeys.map((key) => {
-    const [yr, mStr] = key.split('-');
-    const mIdx = Math.max(0, Number(mStr) - 1);
-    const list = byMonth.get(key) || [];
-
-    let acoesSalesBrl = 0;
-    let acoesProfitBrl = 0;
-    let fiiSalesBrl = 0;
-    let fiiProfitBrl = 0;
-    let usSalesBrl = 0;
-    let usProfitBrl = 0;
-
-    for (const tx of list) {
-      const refAsset = tx.ticker ? assetByTicker[tx.ticker] : null;
-      const costBasisUnitBrl = refAsset
-        ? refAsset.avgPrice * refAsset.fxRate
-        : (tx.unitPrice || 0) * 0.85;
-      const qty = tx.quantity || 0;
-      const costTotal = qty * costBasisUnitBrl;
-      const profit = tx.totalBrl - costTotal - tx.feesBrl;
-
-      if (tx.assetClass === 'Ações BR') {
-        acoesSalesBrl += tx.totalBrl;
-        acoesProfitBrl += profit;
-      } else if (tx.assetClass === 'FIIs') {
-        fiiSalesBrl += tx.totalBrl;
-        fiiProfitBrl += profit;
-      } else if (tx.assetClass === 'Stocks EUA') {
-        usSalesBrl += tx.totalBrl;
-        usProfitBrl += profit;
-      }
-    }
-
-    // Ações BR Swing Trade: Exempt if total monthly sales <= R$ 20.000
-    const acoesExempt = acoesSalesBrl <= 20000;
-    let acoesTaxBrl = 0;
-    if (acoesProfitBrl < 0) {
-      lossPoolAcoes += Math.abs(acoesProfitBrl);
-    } else if (!acoesExempt && acoesProfitBrl > 0) {
-      const taxable = Math.max(0, acoesProfitBrl - lossPoolAcoes);
-      lossPoolAcoes = Math.max(0, lossPoolAcoes - acoesProfitBrl);
-      acoesTaxBrl = taxable * 0.15;
-    }
-
-    // FIIs: 20% over capital gain, NO exemption
-    let fiiTaxBrl = 0;
-    if (fiiProfitBrl < 0) {
-      lossPoolFiis += Math.abs(fiiProfitBrl);
-    } else if (fiiProfitBrl > 0) {
-      const taxable = Math.max(0, fiiProfitBrl - lossPoolFiis);
-      lossPoolFiis = Math.max(0, lossPoolFiis - fiiProfitBrl);
-      fiiTaxBrl = taxable * 0.2;
-    }
-
-    // Exterior (Lei 14.754/2023): 15% anual (apuração destacada separadamente)
-    const usTaxBrl = usProfitBrl > 0 ? usProfitBrl * 0.15 : 0;
-
-    // Next month last business day approximation
-    const nextMonthNum = mIdx === 11 ? 1 : mIdx + 2;
-    const nextYear = mIdx === 11 ? Number(yr) + 1 : Number(yr);
-    const darfDueDate = `30/${String(nextMonthNum).padStart(2, '0')}/${nextYear}`;
-
-    return {
-      monthKey: key,
-      monthLabel: `${monthNames[mIdx]}/${yr}`,
-      acoesSalesBrl: Number(acoesSalesBrl.toFixed(2)),
-      acoesProfitBrl: Number(acoesProfitBrl.toFixed(2)),
-      acoesExempt,
-      acoesTaxBrl: Number(acoesTaxBrl.toFixed(2)),
-      fiiSalesBrl: Number(fiiSalesBrl.toFixed(2)),
-      fiiProfitBrl: Number(fiiProfitBrl.toFixed(2)),
-      fiiTaxBrl: Number(fiiTaxBrl.toFixed(2)),
-      usSalesBrl: Number(usSalesBrl.toFixed(2)),
-      usProfitBrl: Number(usProfitBrl.toFixed(2)),
-      usTaxBrl: Number(usTaxBrl.toFixed(2)),
-      totalDarfBrl: Number((acoesTaxBrl + fiiTaxBrl).toFixed(2)),
-      darfDueDate,
-    };
-  });
-
-  // Annual IRPF Income Categorization
-  let exemptDividendsBrl = 0;
-  let exemptFiiBrl = 0;
-  let jcpExclusiveBrl = 0;
-  let usDividendsBrl = 0;
-
-  for (const tx of transactions) {
-    if (tx.group !== 'Renda') continue;
-    if (tx.type === 'JCP') jcpExclusiveBrl += tx.totalBrl;
-    else if (tx.assetClass === 'FIIs') exemptFiiBrl += tx.totalBrl;
-    else if (tx.assetClass === 'Stocks EUA') usDividendsBrl += tx.totalBrl;
-    else exemptDividendsBrl += tx.totalBrl;
-  }
-
-  return {
-    monthlyRows: monthlyRows.reverse(),
-    remainingLossAcoes: Number(lossPoolAcoes.toFixed(2)),
-    remainingLossFiis: Number(lossPoolFiis.toFixed(2)),
-    exemptDividendsBrl: Number(exemptDividendsBrl.toFixed(2)),
-    exemptFiiBrl: Number(exemptFiiBrl.toFixed(2)),
-    jcpExclusiveBrl: Number(jcpExclusiveBrl.toFixed(2)),
-    usDividendsBrl: Number(usDividendsBrl.toFixed(2)),
-    bensEDireitos: assets.map((a) => ({
-      ticker: a.ticker,
-      name: a.name,
-      assetClass: a.assetClass,
-      grupoCodigo:
-        a.assetClass === 'Ações BR'
-          ? '03 · 01'
-          : a.assetClass === 'FIIs'
-            ? '07 · 03'
-            : a.assetClass === 'Stocks EUA'
-              ? '03 · 01 (Exterior)'
-              : '04 · 02',
-      quantity: a.quantity,
-      avgCostBrl: a.investedBrl,
-      discriminacao: `${a.quantity} un. de ${a.ticker} (${a.name}) ao preço médio de ${
-        a.currency === 'USD' ? 'US$' : 'R$'
-      } ${a.avgPrice.toFixed(2)}. Custo total de aquisição: R$ ${a.investedBrl.toFixed(2)}.`,
-    })),
-  };
 }

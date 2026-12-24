@@ -141,13 +141,13 @@ export function YieldCurveAndRatesSection({
 
   return (
     <div className="space-y-4">
-      {/* Live BCB Official Rates Strip */}
+      {Object.entries(macro.rateSources??{}).map(([key,s])=><p className="text-xs" key={key}>{key} · {s.source} · {s.referenceDate??"N/D"} · {s.state}</p>)}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         {[
-          { label: 'Meta Selic (BCB 432)', value: `${(macro.currentRates?.selicPct ?? 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}% a.a.` },
-          { label: 'Taxa CDI (BCB 4389)', value: `${(macro.currentRates?.cdiPct ?? 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}% a.a.` },
-          { label: 'IPCA 12m (BCB 13522)', value: `${(macro.currentRates?.ipca12mPct ?? 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}%` },
-          { label: 'Dólar PTAX (BCB 1)', value: `R$ ${(macro.currentRates?.usdBrl ?? 0).toLocaleString('pt-BR', { minimumFractionDigits: 4 })}` },
+          { label: 'Meta Selic (BCB 432)', value: macro.currentRates?.selicPct == null ? 'N/D' : `${(macro.currentRates?.selicPct ?? 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}% a.a.` },
+          { label: 'Taxa CDI (BCB 4389)', value: macro.currentRates?.cdiPct == null ? 'N/D' : `${(macro.currentRates?.cdiPct ?? 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}% a.a.` },
+          { label: 'IPCA 12m (BCB 13522)', value: macro.currentRates?.ipca12mPct == null ? 'N/D' : `${(macro.currentRates?.ipca12mPct ?? 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}%` },
+          { label: 'Dólar PTAX (BCB 1)', value: macro.currentRates?.usdBrl == null ? 'N/D' : `R$ ${(macro.currentRates?.usdBrl ?? 0).toLocaleString('pt-BR', { minimumFractionDigits: 4 })}` },
         ].map((item) => (
           <div
             key={item.label}
@@ -326,18 +326,22 @@ export function TreasuryAndFlowPanel({
     }
   }, [onDataLoaded]);
 
+  const latestFlow = useRef(0);
   const loadFlow = useCallback(
     async (range: '30d' | '12m' | '5y') => {
+      const id = ++latestFlow.current;
+      setFlow(null);
       setFlowLoading(true);
       setFlowError(null);
       try {
         const data = await fetchInvestorFlow(range);
+        if (id !== latestFlow.current || range !== data.range) return;
         setFlow(data);
         onDataLoaded?.({ flow: data });
       } catch (err) {
-        setFlowError(err instanceof Error ? err.message : 'Erro ao consultar fluxo da B3.');
+        if (id === latestFlow.current) setFlowError(err instanceof Error ? err.message : 'Erro ao consultar fluxo da B3.');
       } finally {
-        setFlowLoading(false);
+        if (id === latestFlow.current) setFlowLoading(false);
       }
     },
     [onDataLoaded],
@@ -368,7 +372,7 @@ export function TreasuryAndFlowPanel({
         title="Fluxo de Investidores na B3 (Estrangeiro · Institucional · Pessoa Física)"
         subtitle={
           flow
-            ? `Fonte: ${formatMarketSourceLabel(flow.source)} · Valores líquidos em R$ Milhões · Atualizado em ${formatPtBrDate(flow.updatedAt)}`
+            ? `Fonte: ${formatMarketSourceLabel(flow.source)} · ${flow.retained?"Leitura anterior · ":""}${flow.complete?"Janela completa":"Janela parcial"} · R$ milhões · Atualizado em ${formatPtBrDate(flow.updatedAt)}`
             : 'Saldo líquido acumulado de compras menos vendas na B3.'
         }
         action={
@@ -412,7 +416,7 @@ export function TreasuryAndFlowPanel({
               Tentar novamente
             </button>
           </div>
-        ) : flow ? (
+        ) : flow?.series.length ? (
           <div className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               {[
@@ -581,7 +585,7 @@ export function TreasuryAndFlowPanel({
                       <td className="py-2.5 px-3">
                         <div className="font-semibold text-[var(--cnt-text-primary)]">{bond.name}</div>
                         <div className="text-[11px] text-[var(--cnt-text-secondary)]">
-                          {bond.category} · Liquidez {bond.liquidity}
+                          {bond.category} · {bond.priceKind==='buy'?'PU de compra':'PU de referência'} · {bond.provenance?.referenceDate??'N/D'} · Liquidez {bond.liquidity}
                         </div>
                       </td>
                       <td className="py-2.5 px-3 text-[var(--cnt-text-secondary)]">
@@ -1038,7 +1042,8 @@ export function CvmFinancialsPanel({ ticker }: { ticker: string }) {
         </div>
       ) : (
         <div className="space-y-4">
-          {/* Compact Ratios Strip */}
+          {data.source==='reference' && <p>Referência ilustrativa · sem pontuação</p>}
+          {data.fiscalYear && <p>Exercício {data.fiscalYear}</p>}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 tnum">
             {[
               { label: 'ROE', val: data.ratios.roePct !== null ? `${data.ratios.roePct.toFixed(1)}%` : 'N/D' },
@@ -1120,7 +1125,7 @@ export function CvmFinancialsPanel({ ticker }: { ticker: string }) {
                           {formatBn(row.netIncomeBn)}
                         </td>
                         <td className="py-2 px-3 text-right text-[var(--cnt-text-secondary)]">
-                          {row.netMarginPct.toFixed(1)}%
+                          {row.netMarginPct==null?'N/D':row.netMarginPct.toFixed(1)+'%'}
                         </td>
                       </tr>
                     ))}

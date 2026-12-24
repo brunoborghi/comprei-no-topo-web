@@ -306,7 +306,7 @@ export function FiiRadarView({
                         {formatCurrency(eff.price, 'BRL')}
                       </div>
                       <div className="text-[11px] font-semibold text-[var(--cnt-accent)]">
-                        Score {check.score}/100
+                        {check.evaluatedCount ? check.score + '/100' : 'Referência · sem score'}
                       </div>
                     </div>
                   </button>
@@ -479,7 +479,7 @@ export function FiiRadarView({
                         R$ {fm.patrimonioLiquidoBi.toFixed(2)}B
                       </td>
                       <td className="py-3 px-2 text-right font-semibold text-[var(--cnt-accent)]">
-                        {check.score}
+                        {check.evaluatedCount ? check.score : 'N/D'}
                       </td>
                       <td className="py-3 px-4 text-right">
                         <div className="inline-flex items-center gap-1.5">

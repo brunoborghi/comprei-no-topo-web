@@ -71,7 +71,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'ownerId', 'displayName', 'email', 'initials', 'theme', 'density', 'startMasked',
-          'classTargets', 'cerradoNotes', 'watchlistIds', 'compareTickers', 'createdAt', 'updatedAt'
+          'classTargets','targetRevision','fireTarget','textScale','highContrast','reduceMotion', 'cerradoNotes', 'watchlistIds', 'compareTickers', 'createdAt', 'updatedAt'
         ])
         && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
@@ -80,6 +80,11 @@ service cloud.firestore {
         && data.theme is string && data.theme in ['dark', 'light']
         && data.density is string && data.density in ['confortavel', 'compacta']
         && data.startMasked is bool
+        && (!('targetRevision' in data) || (data.targetRevision is int && data.targetRevision>=0))
+        && (!('textScale' in data) || data.textScale in [100,115,130,150,200])
+        && (!('highContrast' in data) || data.highContrast is bool)
+        && (!('reduceMotion' in data) || data.reduceMotion is bool)
+        && (!('fireTarget' in data) || data.fireTarget is map)
         && (!('classTargets' in data) || data.classTargets is map)
         && (!('cerradoNotes' in data) || data.cerradoNotes is map)
         && (!('watchlistIds' in data) || (
@@ -257,11 +262,16 @@ service cloud.firestore {
 
     // Master User Document (PII strictly isolated to Owner)
     match /users/{userId} {
+      function available() {
+        let state = /databases/$(database)/documents/users/$(userId)/consolidated/revision;
+        return !exists(state) || !('transfer' in get(state).data);
+      }
       allow get: if isValidId(userId) && isOwner(userId);
       allow list: if false;
       allow create: if isValidId(userId)
         && isVerifiedOwner(userId)
         && isValidUserProfile(incoming(), userId)
+        && !incoming().keys().hasAny(['classTargets','targetRevision','fireTarget'])
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(userId)
@@ -272,21 +282,21 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'displayName', 'email', 'initials', 'theme', 'density', 'startMasked',
-          'classTargets', 'cerradoNotes', 'watchlistIds', 'compareTickers', 'updatedAt'
+          'textScale','highContrast','reduceMotion', 'cerradoNotes', 'watchlistIds', 'compareTickers', 'updatedAt'
         ]);
-      allow delete: if isValidId(userId) && isVerifiedOwner(userId);
+      allow delete: if false;
 
       // Subcollection: Portfolio Assets
       match /assets/{assetId} {
-        allow get: if isValidId(userId) && isValidId(assetId) && isOwner(userId);
-        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
-        allow create: if isValidId(userId) && isValidId(assetId)
+        allow get: if available() && isValidId(userId) && isValidId(assetId) && isOwner(userId);
+        allow list: if available() && isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if available() && isValidId(userId) && isValidId(assetId)
           && isVerifiedOwner(userId)
           && isValidAsset(incoming(), userId)
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
           && existsAfter(/databases/$(database)/documents/users/$(userId));
-        allow update: if isValidId(userId) && isValidId(assetId)
+        allow update: if available() && isValidId(userId) && isValidId(assetId)
           && isVerifiedOwner(userId)
           && isValidAsset(incoming(), userId)
           && incoming().ownerId == existing().ownerId
@@ -300,20 +310,20 @@ service cloud.firestore {
             'lastQuoteLabel', 'brandBg', 'brandFg', 'brandCode', 'sparkline',
             'customProductId', 'yieldCurve', 'updatedAt'
           ]);
-        allow delete: if isValidId(userId) && isValidId(assetId) && isVerifiedOwner(userId);
+        allow delete: if available() && isValidId(userId) && isValidId(assetId) && isVerifiedOwner(userId);
       }
 
       // Subcollection: Transactions Ledger
       match /transactions/{transactionId} {
-        allow get: if isValidId(userId) && isValidId(transactionId) && isOwner(userId);
-        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
-        allow create: if isValidId(userId) && isValidId(transactionId)
+        allow get: if available() && isValidId(userId) && isValidId(transactionId) && isOwner(userId);
+        allow list: if available() && isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if available() && isValidId(userId) && isValidId(transactionId)
           && isVerifiedOwner(userId)
           && isValidTransaction(incoming(), userId)
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
           && existsAfter(/databases/$(database)/documents/users/$(userId));
-        allow update: if isValidId(userId) && isValidId(transactionId)
+        allow update: if available() && isValidId(userId) && isValidId(transactionId)
           && isVerifiedOwner(userId)
           && isValidTransaction(incoming(), userId)
           && incoming().ownerId == existing().ownerId
@@ -324,20 +334,20 @@ service cloud.firestore {
             'quantity', 'unitPrice', 'totalBrl', 'feesBrl', 'status', 'notes',
             'customProductId', 'yieldCurve', 'updatedAt'
           ]);
-        allow delete: if isValidId(userId) && isValidId(transactionId) && isVerifiedOwner(userId);
+        allow delete: if available() && isValidId(userId) && isValidId(transactionId) && isVerifiedOwner(userId);
       }
 
       // Subcollection: Custom Unmapped Financial Products (Previdência Privada, CDB custom, Fundos)
       match /customProducts/{productId} {
-        allow get: if isValidId(userId) && isValidId(productId) && isOwner(userId);
-        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
-        allow create: if isValidId(userId) && isValidId(productId)
+        allow get: if available() && isValidId(userId) && isValidId(productId) && isOwner(userId);
+        allow list: if available() && isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if available() && isValidId(userId) && isValidId(productId)
           && isVerifiedOwner(userId)
           && isValidCustomProduct(incoming(), userId)
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
           && existsAfter(/databases/$(database)/documents/users/$(userId));
-        allow update: if isValidId(userId) && isValidId(productId)
+        allow update: if available() && isValidId(userId) && isValidId(productId)
           && isVerifiedOwner(userId)
           && isValidCustomProduct(incoming(), userId)
           && incoming().ownerId == existing().ownerId
@@ -347,7 +357,7 @@ service cloud.firestore {
             'code', 'name', 'category', 'institution', 'taxRegime',
             'curveType', 'rateValue', 'notes', 'updatedAt'
           ]);
-        allow delete: if isValidId(userId) && isValidId(productId) && isVerifiedOwner(userId);
+        allow delete: if available() && isValidId(userId) && isValidId(productId) && isVerifiedOwner(userId);
       }
 
       // Subcollection: Price Alerts
@@ -374,15 +384,15 @@ service cloud.firestore {
 
       // Subcollection: Corporate Event Overrides (Manual edits, ignores, or custom splits/dividends)
       match /corporateEventOverrides/{overrideId} {
-        allow get: if isValidId(userId) && isValidId(overrideId) && isOwner(userId);
-        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
-        allow create: if isValidId(userId) && isValidId(overrideId)
+        allow get: if available() && isValidId(userId) && isValidId(overrideId) && isOwner(userId);
+        allow list: if available() && isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if available() && isValidId(userId) && isValidId(overrideId)
           && isVerifiedOwner(userId)
           && isValidCorporateEventOverride(incoming(), userId)
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
           && existsAfter(/databases/$(database)/documents/users/$(userId));
-        allow update: if isValidId(userId) && isValidId(overrideId)
+        allow update: if available() && isValidId(userId) && isValidId(overrideId)
           && isVerifiedOwner(userId)
           && isValidCorporateEventOverride(incoming(), userId)
           && incoming().ownerId == existing().ownerId
@@ -393,7 +403,7 @@ service cloud.firestore {
             'amountPerShare', 'totalOverrideBrl', 'numerator', 'denominator', 'taxRatePct',
             'notes', 'updatedAt'
           ]);
-        allow delete: if isValidId(userId) && isValidId(overrideId) && isVerifiedOwner(userId);
+        allow delete: if available() && isValidId(userId) && isValidId(overrideId) && isVerifiedOwner(userId);
       }
 
       // Subcollection: Compact Market Intelligence Snapshots (Macro, Tesouro, Fluxo B3, Dump Manifest)

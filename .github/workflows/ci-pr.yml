@@ -33,5 +33,11 @@ jobs:
             npm install --no-audit --no-fund
           fi
 
+      - name: Contratos do servidor e clientes Web
+        run: |
+          node tools/contract-surface.cjs
+          node --test tools/private-insights.test.cjs
+          node --experimental-strip-types --test tools/portfolio-coverage.test.mjs
+
       - name: TypeScript typecheck (npm run lint)
         run: npm run lint

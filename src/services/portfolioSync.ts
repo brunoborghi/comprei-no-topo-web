@@ -1,3 +1,6 @@
+import {readGoal, type FireGoal} from './fireProjection';
+import {decodeNotes, mergeNotes} from './accountNotes';
+import { isNewPortfolio, requireCoverage, migrationBounds, readBounds } from './portfolioCoverage';
 import {
   collection,
   deleteDoc,
@@ -9,7 +12,7 @@ import {
   serverTimestamp,
   setDoc,
   where,
-  writeBatch,
+  writeBatch,runTransaction,
 } from 'firebase/firestore';
 import { OperationType, db, handleFirestoreError } from '../firebase';
 import type {
@@ -31,6 +34,8 @@ export interface CloudPortfolioSnapshot {
     theme: ThemeMode;
     density: DensityMode;
     startMasked: boolean;
+    fireTarget?:FireGoal;
+    targetRevision?:number;
     classTargets?: Record<AssetClass, number>;
     cerradoNotes?: Record<string, number>;
     watchlistIds?: string[];
@@ -75,18 +80,15 @@ export async function loadCloudPortfolio(uid: string): Promise<CloudPortfolioSna
     handleFirestoreError(err, OperationType.GET, `users/${uid}`);
   }
 
-  if (!userSnap.exists()) {
-    return null;
-  }
-
-  const u = userSnap.data();
+  const u = userSnap.data() ?? {};
+  if (userSnap.exists() && u.ownerId !== uid) throw new Error('Perfil de outra conta');
 
   const [assetsSnap, txSnap, productsSnap, alertsSnap, overridesSnap] = await Promise.all([
     (async () => {
       const path = `users/${uid}/assets`;
       try {
         return await getDocs(
-          query(collection(db, path), where('ownerId', '==', uid), limit(150)),
+          query(collection(db, path), where('ownerId', '==', uid), limit(readBounds[0] + 1)),
         );
       } catch (err) {
         handleFirestoreError(err, OperationType.LIST, path);
@@ -96,7 +98,7 @@ export async function loadCloudPortfolio(uid: string): Promise<CloudPortfolioSna
       const path = `users/${uid}/transactions`;
       try {
         return await getDocs(
-          query(collection(db, path), where('ownerId', '==', uid), limit(250)),
+          query(collection(db, path), where('ownerId', '==', uid), limit(readBounds[1] + 1)),
         );
       } catch (err) {
         handleFirestoreError(err, OperationType.LIST, path);
@@ -106,7 +108,7 @@ export async function loadCloudPortfolio(uid: string): Promise<CloudPortfolioSna
       const path = `users/${uid}/customProducts`;
       try {
         return await getDocs(
-          query(collection(db, path), where('ownerId', '==', uid), limit(100)),
+          query(collection(db, path), where('ownerId', '==', uid), limit(readBounds[2] + 1)),
         );
       } catch (err) {
         handleFirestoreError(err, OperationType.LIST, path);
@@ -116,7 +118,7 @@ export async function loadCloudPortfolio(uid: string): Promise<CloudPortfolioSna
       const path = `users/${uid}/priceAlerts`;
       try {
         return await getDocs(
-          query(collection(db, path), where('ownerId', '==', uid), limit(100)),
+          query(collection(db, path), where('ownerId', '==', uid), limit(readBounds[3] + 1)),
         );
       } catch (err) {
         handleFirestoreError(err, OperationType.LIST, path);
@@ -126,14 +128,17 @@ export async function loadCloudPortfolio(uid: string): Promise<CloudPortfolioSna
       const path = `users/${uid}/corporateEventOverrides`;
       try {
         return await getDocs(
-          query(collection(db, path), where('ownerId', '==', uid), limit(200)),
+          query(collection(db, path), where('ownerId', '==', uid), limit(readBounds[4] + 1)),
         );
-      } catch {
-        // Gracefully return empty if collection doesn't exist yet
-        return { docs: [] };
+      } catch (err) {
+        handleFirestoreError(err, OperationType.LIST, path);
       }
     })(),
   ]);
+
+  if (isNewPortfolio(userSnap.exists(), [
+    assetsSnap.size, txSnap.size, productsSnap.size, alertsSnap.size, overridesSnap.size,
+  ])) return null;
 
   const assets: Asset[] = assetsSnap.docs.map((d) => {
     const data = d.data();
@@ -248,8 +253,10 @@ export async function loadCloudPortfolio(uid: string): Promise<CloudPortfolioSna
       theme: u.theme === 'light' ? 'light' : 'dark',
       density: u.density === 'compacta' ? 'compacta' : 'confortavel',
       startMasked: Boolean(u.startMasked),
+      fireTarget:readGoal(u.fireTarget),
+      targetRevision:Number(u.targetRevision??0),
       classTargets: u.classTargets as Record<AssetClass, number> | undefined,
-      cerradoNotes: u.cerradoNotes as Record<string, number> | undefined,
+      cerradoNotes: decodeNotes(u.cerradoNotes),
       watchlistIds: Array.isArray(u.watchlistIds) ? u.watchlistIds.map(String) : undefined,
       compareTickers: Array.isArray(u.compareTickers) ? u.compareTickers.map(String) : undefined,
     },
@@ -266,11 +273,15 @@ export async function migrateLocalPortfolioToCloud(
   uid: string,
   payload: CloudPortfolioSnapshot,
 ): Promise<void> {
+  requireCoverage([
+    payload.assets.length, payload.transactions.length, payload.customProducts.length,
+    payload.priceAlerts.length, payload.corporateEventOverrides?.length ?? 0,
+  ], migrationBounds, 'Migração excede o limite do lote. Nenhum registro foi enviado.');
   const batch = writeBatch(db);
   const now = serverTimestamp();
 
   const userRef = doc(db, 'users', uid);
-  batch.set(userRef, {
+  if (!(await getDoc(userRef)).exists()) batch.set(userRef, {
     ownerId: uid,
     displayName: clampStr(payload.profile.displayName, 80, 'Investidor'),
     email: clampStr(payload.profile.email, 160, 'usuario@compreinotopo.app'),
@@ -278,15 +289,14 @@ export async function migrateLocalPortfolioToCloud(
     theme: payload.profile.theme,
     density: payload.profile.density,
     startMasked: Boolean(payload.profile.startMasked),
-    classTargets: payload.profile.classTargets || {},
-    cerradoNotes: payload.profile.cerradoNotes || {},
+
     watchlistIds: (payload.profile.watchlistIds || []).slice(0, 100),
     compareTickers: (payload.profile.compareTickers || []).slice(0, 8),
     createdAt: now,
     updatedAt: now,
-  });
+  },{merge:true});
 
-  for (const asset of payload.assets.slice(0, 100)) {
+  for (const asset of payload.assets) {
     const id = sanitizeDocId(asset.id || asset.ticker);
     const ref = doc(db, 'users', uid, 'assets', id);
     batch.set(ref, {
@@ -322,7 +332,7 @@ export async function migrateLocalPortfolioToCloud(
     });
   }
 
-  for (const tx of payload.transactions.slice(0, 150)) {
+  for (const tx of payload.transactions) {
     const id = sanitizeDocId(tx.id);
     const ref = doc(db, 'users', uid, 'transactions', id);
     batch.set(ref, {
@@ -345,7 +355,7 @@ export async function migrateLocalPortfolioToCloud(
     });
   }
 
-  for (const prod of payload.customProducts.slice(0, 80)) {
+  for (const prod of payload.customProducts) {
     const id = sanitizeDocId(prod.id);
     const ref = doc(db, 'users', uid, 'customProducts', id);
     batch.set(ref, {
@@ -363,7 +373,7 @@ export async function migrateLocalPortfolioToCloud(
     });
   }
 
-  for (const alert of payload.priceAlerts.slice(0, 80)) {
+  for (const alert of payload.priceAlerts) {
     const id = sanitizeDocId(alert.id);
     const ref = doc(db, 'users', uid, 'priceAlerts', id);
     batch.set(ref, {
@@ -378,7 +388,7 @@ export async function migrateLocalPortfolioToCloud(
     });
   }
 
-  for (const ov of (payload.corporateEventOverrides || []).slice(0, 120)) {
+  for (const ov of (payload.corporateEventOverrides || [])) {
     const id = sanitizeDocId(ov.id);
     const ref = doc(db, 'users', uid, 'corporateEventOverrides', id);
     batch.set(ref, {
@@ -407,33 +417,25 @@ export async function migrateLocalPortfolioToCloud(
   }
 }
 
-export async function saveCloudUserPreferences(
-  uid: string,
-  profile: CloudPortfolioSnapshot['profile'],
-): Promise<void> {
-  const path = `users/${uid}`;
-  const ref = doc(db, 'users', uid);
-  try {
-    const snap = await getDoc(ref);
-    const existingCreated = snap.exists() ? snap.data().createdAt : null;
-    await setDoc(ref, {
-      ownerId: uid,
-      displayName: clampStr(profile.displayName, 80, 'Investidor'),
-      email: clampStr(profile.email, 160, 'usuario@compreinotopo.app'),
-      initials: clampStr(profile.initials, 4, 'IN'),
-      theme: profile.theme,
-      density: profile.density,
-      startMasked: Boolean(profile.startMasked),
-      classTargets: profile.classTargets || {},
-      cerradoNotes: profile.cerradoNotes || {},
-      watchlistIds: (profile.watchlistIds || []).slice(0, 100),
-      compareTickers: (profile.compareTickers || []).slice(0, 8),
-      createdAt: existingCreated || serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-  } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, path);
-  }
+export async function saveCloudUserPreferences(uid:string, profile:Partial<CloudPortfolioSnapshot['profile']>) {
+  const ref=doc(db,'users',uid);
+  const patch:Record<string,unknown>={updatedAt:serverTimestamp()};
+  for(const field of ['displayName','email','initials','theme','density','startMasked','compareTickers'] as const)
+    if(profile[field]!==undefined)patch[field]=profile[field];
+  await setDoc(ref,patch,{merge:true});
+}
+
+export async function saveNotes(uid:string,baseline:Record<string,number>,draft:Record<string,number>){
+  const ref=doc(db,'users',uid);
+  return runTransaction(db,async tx=>{
+    const profile=(await tx.get(ref)).data();
+    if(profile?.ownerId!==uid)throw new Error('Conta indisponível');
+    const current = decodeNotes(profile.cerradoNotes);
+    const saved = mergeNotes(current, baseline, draft);
+    if (Object.keys(saved).some(key => current[key] !== saved[key]))
+      tx.update(ref, { cerradoNotes: saved, updatedAt: serverTimestamp() });
+    return saved;
+  });
 }
 
 export async function upsertCloudAsset(uid: string, asset: Asset): Promise<void> {

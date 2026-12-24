@@ -1,3 +1,4 @@
+import {marketReading} from '../services/marketReading';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowUpDown,
@@ -91,13 +92,17 @@ export function ScreenerView({
   const [catalogSearch, setCatalogSearch] = useState('');
   const [catalogPage, setCatalogPage] = useState(1);
   const [catalogItems, setCatalogItems] = useState<MarketSearchItem[]>([]);
-  const [catalogTotal, setCatalogTotal] = useState(0);
+  const [catalogTotal, setCatalogTotal] = useState<number|null>(null);
+  const [catalogAttempt,retryCatalog] = useState(0);
+  const cursors = React.useRef(new Map<number,string>());
   const [catalogHasMore, setCatalogHasMore] = useState(false);
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [catalogError, setCatalogError] = useState<string | null>(null);
 
   useEffect(() => {
     if (mode !== 'catalog') return;
+    if(catalogPage===1)cursors.current.clear();
+    setCatalogItems([]);setCatalogTotal(null);setCatalogHasMore(false);setCatalogLoading(true);
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       setCatalogLoading(true);
@@ -107,38 +112,46 @@ export function ScreenerView({
         page: String(catalogPage),
         limit: '36',
       });
+      const cursor=cursors.current.get(catalogPage);
+      if(cursor)params.set('cursor',cursor);
       if (catalogSearch.trim()) params.set('search', catalogSearch.trim());
-      apiFetch(`/api/market/catalog?${params.toString()}`, { signal: controller.signal })
+      apiFetch('https://comprei-no-topo-api-dotnet10-213953763714.us-west2.run.app' + `/api/market/catalog?${params.toString()}`, { signal: controller.signal })
         .then(async (res) => {
           if (!res.ok) throw new Error('Falha ao consultar catálogo aberto.');
           return (await res.json()) as {
             items?: MarketSearchItem[];
             totalCount?: number;
+            status?: string;
+            nextCursor?: string;
+            totalKnown?: boolean;
             total?: number;
             hasMore?: boolean;
           };
         })
         .then((json) => {
+          if(controller.signal.aborted)return;
+          if(json.status==='expired'||json.status==='interrupted')throw Error();
+          if(json.nextCursor)cursors.current.set(catalogPage+1,json.nextCursor);
           const list = Array.isArray(json.items) ? json.items : [];
           const total = Number(json.totalCount ?? json.total ?? list.length);
           setCatalogItems(list);
-          setCatalogTotal(total);
+          setCatalogTotal(json.totalKnown===true?total:null);
           setCatalogHasMore(
             typeof json.hasMore === 'boolean' ? json.hasMore : catalogPage * 36 < total,
           );
         })
         .catch((err) => {
-          if (err instanceof DOMException && err.name === 'AbortError') return;
+          if (controller.signal.aborted) return;
           setCatalogError('Não foi possível consultar o catálogo aberto agora.');
         })
-        .finally(() => setCatalogLoading(false));
+        .finally(() => {if(!controller.signal.aborted)setCatalogLoading(false)});
     }, catalogSearch.trim() ? 240 : 0);
 
     return () => {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [mode, catalogMarket, catalogSearch, catalogPage]);
+  }, [mode, catalogMarket, catalogSearch, catalogPage,catalogAttempt]);
 
   const handlePreviewTicker = (rawTicker: string) => {
     const clean = rawTicker.trim().toUpperCase().replace(/\.SA$/i, '');
@@ -422,7 +435,7 @@ export function ScreenerView({
               </div>
 
               <div className="text-xs text-[var(--cnt-text-secondary)] tnum shrink-0">
-                {catalogTotal.toLocaleString('pt-BR')} ativo(s) disponíveis
+                {catalogTotal==null?'Total ainda desconhecido':catalogTotal.toLocaleString('pt-BR')+' ativos elegíveis'}
               </div>
             </div>
 
@@ -462,7 +475,7 @@ export function ScreenerView({
 
           {catalogError && (
             <div className="rounded-[14px] border border-[var(--cnt-warning)]/40 bg-[var(--cnt-warning)]/10 px-4 py-3 text-xs text-[var(--cnt-warning)]">
-              {catalogError}
+              {catalogError} <button onClick={()=>{setCatalogPage(1);retryCatalog(n=>n+1)}}>Reiniciar consulta</button>
             </div>
           )}
 
@@ -473,10 +486,10 @@ export function ScreenerView({
                 Carregando catálogo ao vivo (B3, EUA e Cripto)...
               </div>
             </div>
-          ) : catalogItems.length === 0 ? (
+          ) : catalogError ? null : catalogItems.length === 0 ? (
             <div className="rounded-[16px] bg-[var(--cnt-card)] border border-[var(--cnt-border-subtle)] py-12 px-4 text-center space-y-2">
               <div className="text-sm font-medium text-[var(--cnt-text-primary)]">
-                Nenhum ativo encontrado para &ldquo;{catalogSearch}&rdquo;
+                {catalogHasMore?'Sem correspondência nesta página. Continue na próxima.':catalogTotal===0?'Nenhum ativo encontrado.':'Sem itens nesta página.'}
               </div>
               <p className="text-xs text-[var(--cnt-text-secondary)]">
                 Tente buscar pelo código completo (ex.: PETR4, HGLG11, NVDA, BTC) ou troque o filtro de mercado.
@@ -489,10 +502,12 @@ export function ScreenerView({
                 const brand = deriveBrandIdentity(ticker);
                 const isOwned = ownedSet.has(ticker);
                 const isCompared = compareTickers.includes(ticker);
-                const change = item.changePct;
+                const change = marketReading(item,'changePct').value;
+                const price = marketReading(item,'price');
+                const rowKey = item.trace?.identity.match?.id ?? JSON.stringify([item.exchange,item.currency,item.quoteType,item.assetClass,item.symbol]);
                 return (
                   <div
-                    key={ticker}
+                    key={rowKey}
                     className="rounded-[15px] bg-[var(--cnt-card)] border border-[var(--cnt-border-subtle)] p-3.5 space-y-3"
                   >
                     <button
@@ -526,9 +541,9 @@ export function ScreenerView({
                       </div>
                       <div className="text-right shrink-0 tnum">
                         <div className="text-sm font-semibold text-[var(--cnt-text-primary)]">
-                          {typeof item.price === 'number' && item.price > 0
-                            ? formatCurrency(item.price, item.currency || 'BRL')
-                            : 'Sob demanda'}
+                          {typeof price.value === 'number'
+                            ? formatCurrency(price.value, item.currency || 'BRL')
+                            : price.state === 'stale' ? 'Vencido' : price.state === 'illustrative' ? 'Ilustrativo' : 'Sob demanda'}
                         </div>
                         {typeof change === 'number' && (
                           <div
@@ -601,9 +616,11 @@ export function ScreenerView({
                     const brand = deriveBrandIdentity(ticker);
                     const isOwned = ownedSet.has(ticker);
                     const isCompared = compareTickers.includes(ticker);
-                    const change = item.changePct;
+                    const change = marketReading(item,'changePct').value;
+                const price = marketReading(item,'price');
+                const rowKey = item.trace?.identity.match?.id ?? JSON.stringify([item.exchange,item.currency,item.quoteType,item.assetClass,item.symbol]);
                     return (
-                      <tr key={ticker} className="hover:bg-[var(--cnt-elevated)]/45 transition-colors">
+                      <tr key={rowKey} className="hover:bg-[var(--cnt-elevated)]/45 transition-colors">
                         <td className="py-2.5 px-4">
                           <button
                             type="button"
@@ -644,9 +661,9 @@ export function ScreenerView({
                           {item.sector || '—'}
                         </td>
                         <td className="py-2.5 px-3 text-right font-semibold text-[var(--cnt-text-primary)]">
-                          {typeof item.price === 'number' && item.price > 0
-                            ? formatCurrency(item.price, item.currency || 'BRL')
-                            : 'Sob demanda'}
+                          {typeof price.value === 'number'
+                            ? formatCurrency(price.value, item.currency || 'BRL')
+                            : price.state === 'stale' ? 'Vencido' : price.state === 'illustrative' ? 'Ilustrativo' : 'Sob demanda'}
                         </td>
                         <td className="py-2.5 px-3 text-right font-semibold">
                           {typeof change === 'number' ? (
@@ -724,7 +741,7 @@ export function ScreenerView({
                 <span>Anterior</span>
               </button>
               <span className="text-xs text-[var(--cnt-text-secondary)] tnum">
-                Página {catalogPage} · {catalogTotal.toLocaleString('pt-BR')} resultados
+                Página {catalogPage} · {catalogTotal==null?'Resultados parciais':catalogTotal.toLocaleString('pt-BR')+' resultados'}
               </span>
               <button
                 type="button"
@@ -1008,7 +1025,7 @@ export function ScreenerView({
                               : 'text-[var(--cnt-warning)]'
                         }`}
                       >
-                        Score {check.score}/100
+                        {check.evaluatedCount ? `Score ${check.score}/100` : 'Referência · sem score'}
                       </div>
                     </div>
                   </button>
@@ -1204,7 +1221,7 @@ export function ScreenerView({
                                 : 'text-[var(--cnt-warning)]'
                           }
                         >
-                          {check.score}
+                          {check.evaluatedCount ? check.score : 'N/D'}
                         </span>
                       </td>
                       <td className="py-2.5 px-2.5 text-right text-[var(--cnt-text-primary)]">

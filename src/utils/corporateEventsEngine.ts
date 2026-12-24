@@ -73,7 +73,7 @@ export function dynamicProfileToMarketSecurity(
     brandBg: brand.brandBg,
     brandFg: brand.brandFg,
     brandCode: brand.brandCode,
-    sparkline: profile.sparkline.length >= 2 ? profile.sparkline : [profile.price * 0.97, profile.price],
+    sparkline: profile.sparkline,
     fundamentals: {
       pl: profile.fundamentals.pl,
       pvp: profile.fundamentals.pvp,
@@ -99,8 +99,8 @@ export function dynamicProfileToMarketSecurity(
     },
     annualDps5y: profile.annualDps5y,
     dre5y: [],
-    beta: profile.assetClass === 'Cripto' ? 1.85 : profile.assetClass === 'FIIs' ? 0.55 : 0.95,
-    annualVolatilityPct: profile.assetClass === 'Cripto' ? 58 : profile.assetClass === 'FIIs' ? 13.5 : 24,
+    beta: null,
+    annualVolatilityPct: null,
     correlationGroup,
   };
 }
@@ -126,7 +126,7 @@ export function consolidateCorporateEvents(params: {
   selectedYear: number;
 }): ConsolidatedEventsResult {
   const { assets, transactions, eventsByTicker, overrides, usdBrlRate, selectedYear } = params;
-  const fxUsd = usdBrlRate > 0 ? usdBrlRate : 5.65;
+  const fxUsd = usdBrlRate > 0 && Number.isFinite(usdBrlRate) ? usdBrlRate : null;
 
   const assetMap = new Map<string, Asset>();
   for (const a of assets) {
@@ -249,7 +249,7 @@ export function consolidateCorporateEvents(params: {
         eventKey: mov.eventKey || mov.id,
         kind: mov.kind,
         exDate: mov.exDate,
-        paymentDate: mov.paymentDate ?? mov.exDate,
+        paymentDate: mov.paymentDate ?? null,
         amountPerShare: mov.amountPerShare ?? null,
         totalOverrideBrl: mov.totalOverrideBrl ?? null,
         numerator: mov.numerator ?? null,
@@ -339,12 +339,13 @@ export function consolidateCorporateEvents(params: {
             notes: ev.notes,
           });
         } else {
+          if (!ev.paymentDate || (fx == null && ev.totalOverrideBrl == null)) continue;
           const perShare = Number(ev.amountPerShare || 0);
           const taxRate = Math.max(0, Math.min(100, Number(ev.taxRatePct ?? (ev.kind === 'jcp' ? 15 : 0))));
           const grossBrl =
             ev.totalOverrideBrl != null && ev.totalOverrideBrl >= 0
               ? ev.totalOverrideBrl
-              : runningQty * perShare * fx;
+              : runningQty * perShare * (fx ?? 0);
           if (grossBrl <= 0.005) continue;
           const netBrl =
             ev.totalOverrideBrl != null && ev.source !== 'auto'
@@ -383,15 +384,14 @@ export function consolidateCorporateEvents(params: {
     }
   }
 
-  // Merge user-entered manual income transactions (`Dividendo`, `Rendimento`, `JCP`) if not already represented on the same ticker+month
-  const autoTickerMonths = new Set(
-    computedDividends.map((d) => `${d.ticker}|${(d.paymentDate || d.exDate).slice(0, 7)}`),
-  );
+  // Replace only a unique corresponding payment, never a whole month.
   for (const tx of manualIncomeTxs) {
     const tk = (tx.ticker || '').trim().toUpperCase();
     if (!tk || tx.totalBrl <= 0) continue;
-    const ym = tx.date.slice(0, 7);
-    if (autoTickerMonths.has(`${tk}|${ym}`)) continue;
+    const matches = computedDividends.filter(d => d.source !== 'manual' && d.ticker === tk &&
+      d.kind === (tx.type === 'JCP' ? 'jcp' : 'dividend') && d.paymentDate === tx.date &&
+      Math.abs(d.netBrl-tx.totalBrl) < .005);
+    if (matches.length === 1) computedDividends.splice(computedDividends.indexOf(matches[0]),1);
     const asset = assetMap.get(tk);
     computedDividends.push({
       id: `txdiv-${tx.id}`,

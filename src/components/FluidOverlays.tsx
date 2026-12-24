@@ -1409,7 +1409,7 @@ export function CntQuickComposer({
                 {isExternalFlow
                   ? 'Fluxo externo movimenta caixa sem alterar quantidade de ativos.'
                   : isTrade
-                    ? 'Negociação recalcula posição, preço médio, pesos e apuração de IR/DARF na hora.'
+                    ? 'Negociação recalcula posição, preço médio, e pesos na hora. Confira o IR com os informes.'
                     : isIncome
                       ? 'Provento entra no histórico de Renda Recebida e no resumo anual de IRPF.'
                       : 'Custos e corretagens registrados separadamente.'}
@@ -1823,6 +1823,8 @@ export function ControlSheet({
   onRestoreDemo,
   cloudUser,
   cloudSyncStatus,
+  preferenceStatus,
+  targetRevision,
   cloudError,
   onSignInGoogle,
   onSignOutGoogle,
@@ -1854,6 +1856,8 @@ export function ControlSheet({
   onRestoreDemo: () => void;
   cloudUser: CloudUserInfo | null;
   cloudSyncStatus: 'local' | 'syncing' | 'synced' | 'error';
+  preferenceStatus: string;
+  targetRevision: number;
   cloudError: string | null;
   onSignInGoogle: () => Promise<void>;
   onSignOutGoogle: () => Promise<void>;
@@ -2043,13 +2047,17 @@ export function ControlSheet({
                     {cloudUser
                       ? cloudSyncStatus === 'syncing'
                         ? 'Sincronizando alterações com o Firestore...'
-                        : 'Carteira, lançamentos, previdência e alertas sincronizados em tempo real.'
+                        : cloudSyncStatus === 'synced' ? 'Última operação da carteira confirmada.' : 'Sincronização da carteira pendente.'
                       : 'Entre com sua conta Google via Firebase Auth para acessar sua carteira no Web e no futuro app Flutter.'}
                   </div>
                 </div>
               </div>
             </div>
 
+            {cloudUser && <div className="text-xs">
+              <div>Preferências · {preferenceStatus}</div>
+              <div>Metas · revisão {targetRevision}</div>
+            </div>}
             {cloudError && (
               <div className="rounded-[10px] bg-[var(--cnt-negative)]/10 border border-[var(--cnt-negative)]/30 px-3 py-2 text-xs text-[var(--cnt-negative)]">
                 {cloudError}
